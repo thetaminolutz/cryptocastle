@@ -10,7 +10,8 @@
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "e2e": "node tests/e2e/run.mjs"
+    "e2e": "node tests/e2e/run.mjs",
+    "memtest": "node tests/e2e/memory.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.14.0",

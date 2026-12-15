@@ -43,10 +43,10 @@ export const AIRLINER: AircraftDef = {
       contacts: [[17.0, 0.1, 7.2], [17.0, 0.1, 8.6], [13, -0.3, 5.2]], flutter: 230 },
     { id: 'aileron', name: 'Aileron', kind: 'control', parent: 'wingOut', mirror: true, mass: 90, com: [14.3, -0.15, 7.0], size: [3.6, 0.15, 0.8], joint: [14.3, -0.15, 6.6], strength: 6e4, flutter: 220 },
     { id: 'flap', name: 'Flaps', kind: 'control', parent: 'wingIn', mirror: true, mass: 320, com: [6.5, -0.9, 3.0], size: [8, 0.2, 1.6], joint: [6.5, -0.9, 2.4], strength: 1.2e5, flutter: 210 },
-    { id: 'stab', name: 'Stabilizer', kind: 'tail', parent: 'tailcone', mirror: true, mass: 500, com: [3.6, 0.9, 18.2], size: [6.2, 0.3, 3.0], joint: [1.0, 0.8, 16.6], strength: 6e5,
+    { id: 'stab', name: 'Stabilizer', kind: 'tail', parent: 'tailcone', mirror: true, mass: 500, com: [3.6, 0.9, 18.2], size: [6.2, 0.3, 3.0], joint: [1.0, 0.8, 16.6], strength: 9e5,
       contacts: [[7.0, 1.0, 20.2]], flutter: 240 },
     { id: 'elevator', name: 'Elevator', kind: 'control', parent: 'stab', mirror: true, mass: 90, com: [3.5, 0.9, 19.6], size: [5.8, 0.15, 0.9], joint: [3.5, 0.9, 19.2], strength: 6e4, flutter: 230 },
-    { id: 'fin', name: 'Fin', kind: 'tail', parent: 'tailcone', mass: 600, com: [0, 4.5, 18.0], size: [0.4, 6, 4.2], joint: [0, 1.8, 15.8], strength: 6e5, contacts: [[0, 7.9, 21.0]], flutter: 240 },
+    { id: 'fin', name: 'Fin', kind: 'tail', parent: 'tailcone', mass: 600, com: [0, 4.5, 18.0], size: [0.4, 6, 4.2], joint: [0, 1.8, 15.8], strength: 1.5e6, contacts: [[0, 7.9, 21.0]], flutter: 240 },
     { id: 'rudder', name: 'Rudder', kind: 'control', parent: 'fin', mass: 120, com: [0, 4.5, 20.0], size: [0.15, 5.6, 1.2], joint: [0, 4.5, 19.4], strength: 6e4, flutter: 230 },
     { id: 'noseGear', name: 'Nose gear', kind: 'gear', parent: 'nose', mass: 600, com: [0, -2.8, -13.0], size: [0.6, 1.8, 0.8], joint: [0, -1.6, -13.0], strength: 3.2e5, dragArea: [0.4, 0.2, 0.6] },
     { id: 'mainGear', name: 'Main gear', kind: 'gear', parent: 'wingIn', mirror: true, mass: 1800, com: [3.8, -2.9, 1.8], size: [1.2, 2.4, 1.2], joint: [3.8, -1.4, 1.8], strength: 1.6e6, dragArea: [0.9, 0.5, 1.3] }

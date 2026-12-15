@@ -392,6 +392,9 @@ export class TerrainLOD {
   dispose_all(): void {
     this.reset();
     for (const w of this.workers) w.terminate();
+    this.material.dispose(); this.treeMaterial.dispose();
+    this.uniforms.uCloudMap.value.dispose(); this.uniforms.uDetail.value?.dispose();
+    for (const g of Object.values(this.treeGeo) as THREE.BufferGeometry[]) g.dispose();
   }
 }
 

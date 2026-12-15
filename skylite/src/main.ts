@@ -54,6 +54,7 @@ const host = {
     rs.apply(presetValues(settings.preset, settings.batterySaver), settings.dynamicResolution);
     if (flight) {
       flight.assists.level = settings.assist;
+      flight.atc.voice = settings.atcVoice;
       flight.touch.applyLayout();
       flight.hud.resize();
     }

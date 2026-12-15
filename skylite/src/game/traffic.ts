@@ -15,6 +15,8 @@ export interface Contact { id: string; callsign: string; type: string; x: number
 
 interface Track {
   id: string; callsign: string; type: string;
+  /** airport position and elevation (circuit traffic) */
+  apX?: number; apZ?: number; elev?: number;
   curve: THREE.CatmullRomCurve3; len: number; speed: number; phase: number;
   airport?: string; ground?: boolean;
   model: AircraftModel | null;
@@ -68,7 +70,8 @@ export class TrafficSystem {
       const types = ap.type === 'international' ? ['twin', 'trainer'] : ap.type === 'regional' ? ['trainer', 'bush'] : ['trainer'];
       const curve = circuitCurve(ap);
       types.forEach((type, i) => {
-        const tr: Track = { id: `${ap.id}.${i}`, callsign: call(), type, curve, len: curve.getLength(), speed: type === 'twin' ? 55 : 42, phase: (ap.x * 0.013 + i * 0.5) % 1, airport: ap.id, ground: true, model: null, c: null as unknown as Contact };
+        const elev = AIRPORT_GEO.find((g) => g.ap === ap)!.elev;
+        const tr: Track = { id: `${ap.id}.${i}`, callsign: call(), type, curve, len: curve.getLength(), speed: type === 'twin' ? 55 : 42, phase: (ap.x * 0.013 + i * 0.5) % 1, airport: ap.id, ground: true, apX: ap.x, apZ: ap.z, elev, model: null, c: null as unknown as Contact };
         tr.c = { id: tr.id, callsign: tr.callsign, type, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, heading: 0, airport: ap.id, leg: 'pattern' };
         this.tracks.push(tr);
       });
@@ -98,14 +101,13 @@ export class TrafficSystem {
     for (const tr of this.tracks) {
       // circuit traffic only exists near the player (it is "local" traffic)
       if (tr.airport) {
-        const ap = AIRPORTS.find((a) => a.id === tr.airport)!;
-        if (Math.hypot(ap.x - cam.x, ap.z - cam.z) > 30000) { if (tr.model) { this.release(tr); this.active.delete(tr); } continue; }
+        if (Math.hypot(tr.apX! - cam.x, tr.apZ! - cam.z) > 30000) { if (tr.model) { this.release(tr); this.active.delete(tr); } continue; }
       }
       const u = (((time * tr.speed) / tr.len + tr.phase) % 1 + 1) % 1;
       tr.curve.getPointAt(u, _p);
       tr.curve.getTangentAt(u, _t);
       // keep above the ground (the spline can dip between the control points)
-      const gh = tr.ground ? AIRPORT_GEO.find((g) => g.ap.id === tr.airport)!.elev : terrainHeight(_p.x, _p.z) + 300;
+      const gh = tr.ground ? tr.elev! : terrainHeight(_p.x, _p.z) + 300;
       if (_p.y < gh + 0.8) _p.y = gh + 0.8;
       const c = tr.c;
       c.x = _p.x; c.y = _p.y; c.z = _p.z;
@@ -133,7 +135,7 @@ export class TrafficSystem {
     let dh = h2 - c.heading; dh = Math.atan2(Math.sin(dh), Math.cos(dh));
     const rate = dh / (40 / tr.speed);
     const bank = Math.max(-0.6, Math.min(0.6, Math.atan((tr.speed * rate) / 9.81)));
-    const onGround = tr.ground && c.y < AIRPORT_GEO.find((g) => g.ap.id === tr.airport)!.elev + 1.5;
+    const onGround = tr.ground && c.y < tr.elev! + 1.5;
     const pitch = Math.asin(Math.max(-0.3, Math.min(0.3, c.vy / tr.speed))) + (onGround ? 0 : 0.04);
     _e.set(onGround ? 0 : pitch, -c.heading, onGround ? 0 : -bank);
     m.root.quaternion.setFromEuler(_e);

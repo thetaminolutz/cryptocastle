@@ -365,6 +365,7 @@ export class Menu {
           <label>${t('textSize')} ${rng('textScale', 0.8, 1.6, 0.05)}</label>
           <label>${t('reducedShake')} ${chk('reducedShake')}</label>
           <label>${t('volume')} ${rng('volume', 0, 1, 0.05)}</label>
+          <label>${t('atcVoiceT')} ${chk('atcVoice')}</label>
         </section>
         <section><h3>${t('dataTitle')}</h3>
           <button data-a="export">${t('exportSave')}</button>

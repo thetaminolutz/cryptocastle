@@ -74,8 +74,9 @@ export class WeatherFx {
     this.puffGeo.setAttribute('iSize', this.iSize);
     this.puffGeo.instanceCount = 0;
     this.puffMat = new THREE.ShaderMaterial({
+      // merge() clones textures: the puff texture is put in afterwards so dispose() releases the one in use
       uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
-        uTex: { value: this.tex }, uDrift: { value: new THREE.Vector2() }, uSun: { value: new THREE.Vector3(0, 1, 0) },
+        uTex: { value: null }, uDrift: { value: new THREE.Vector2() }, uSun: { value: new THREE.Vector3(0, 1, 0) },
         uLit: { value: new THREE.Color(1, 1, 1) }, uShade: { value: new THREE.Color(0.6, 0.65, 0.72) }, uFlash: { value: 0 }, uOpacity: { value: 1 }
       }]),
       vertexShader: `
@@ -115,6 +116,7 @@ export class WeatherFx {
         }`,
       transparent: true, depthWrite: false, fog: true
     });
+    this.puffMat.uniforms.uTex.value = this.tex;
     this.puffs = new THREE.Mesh(this.puffGeo, this.puffMat);
     this.puffs.frustumCulled = false;
     this.puffs.renderOrder = 2;

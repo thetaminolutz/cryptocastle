@@ -92,11 +92,18 @@ Frames: world +X east, +Y up, +Z south. Body +X right, +Y up, +Z aft. SI units e
 - Carrier arrestor wires (`src/game/carrier.ts`): the hook (J, or the Hook button on the jet) catches a wire on the aft deck and stops the jet in ~95 m.
 - Tests: 16 new unit tests (lesson/challenge configs, deterministic daily challenge, hold/gate/land scoring with synthetic flights, crash and time-limit failure, saved progress, airliner autoland at Skylite International through the mission runner, career board/pay/repairs/buying, deterministic traffic and the traffic advisory, ATC runway selection, logbook/achievements, carrier trap). 60/60 pass. The e2e run adds lessons, briefing, ATC, traffic, photo mode, result screen, career job, carrier challenge, logbook and the daily challenge: 42/42.
 
-## Next
-- Phase 7: polish, performance, 30-minute memory test.
+## Phase 7 — DONE
+- 30-minute memory test (`npm run memtest`, `tests/e2e/memory.mjs`): cycles five demanding flights (jet, airliner in a storm, twin at night in rain, amphibian in winter, jet in snow) on the autopilot, switches cameras, tablet, photo mode and HUD every 20 s, and samples JS heap, GPU geometries/textures/programs and fps after a forced GC. Results land in `test-results/memory.json` and `.csv`. Result: see below.
+- Leaks found and fixed by that test (each flight left +5 textures and +1 geometry behind): terrain material, tree material and geometries, cloud-map and detail textures; the PMREM environment render target (the target itself, not only its texture); the sun's shadow map; the environment sky dome; the weather puff texture that `UniformsUtils.merge` had cloned. After every exit the counters now return to zero.
+- Airliner structure: in a storm at 250 kt the fin broke in the browser run. The fin and stabiliser are now stronger (1.5 MN / 0.9 MN). In a hands-off storm test of the whole fleet every aircraft stays intact; the highest load is now 0.74 of the limit (trainer wing), with the airliner at 0.30.
+- AI traffic: airport position and elevation are cached per track instead of being looked up every frame.
+- Settings: ATC voice on/off.
+- `IPAD_CHECKLIST.md` (German): what to check on the real device: install and offline, frame rates per preset, touch, sound and speech, background/rotation/context loss, content, storage.
+
+Memory test result: pending (run in progress).
 
 ## Known limitations
-- Not yet tested on a real iPad. All browser tests ran in headless Chromium with SwiftShader (software WebGL) at 1180×820.
+- Not yet tested on a real iPad (see `IPAD_CHECKLIST.md`). Frame rates, memory on iPadOS Safari, touch feel, audio and speech, Add to Home Screen, storage persistence and context loss on the device are therefore unverified. All browser tests ran in headless Chromium with SwiftShader (software WebGL) at 1180×820.
 - Gliders start in the air (no winch or aerotow yet).
 - The autopilot's ILS approach was tested on flat ground in the unit tests; in the world the terrain under some approaches is uneven, and the radar altitude used for the flare follows it.
 - The calibration trimmer converges slowly for heavy jets: an "in the air" spawn can start a few knots off the target speed.

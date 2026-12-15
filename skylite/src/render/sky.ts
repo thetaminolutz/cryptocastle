@@ -33,6 +33,7 @@ export class SkySystem {
   private envScene = new THREE.Scene();
   private envSky = new Sky();
   envMap: THREE.Texture | null = null;
+  private envRT: THREE.WebGLRenderTarget | null = null;
   private lastEnvSun = new THREE.Vector3(0, -2, 0);
   private lastEnvOvercast = -1;
   overcast = 0;
@@ -139,12 +140,17 @@ export class SkySystem {
       const eu = this.envSky.material.uniforms;
       for (const k of ['turbidity', 'rayleigh', 'mieCoefficient', 'mieDirectionalG']) eu[k].value = u[k].value;
       eu.sunPosition.value.copy(u.sunPosition.value);
-      if (this.envMap) this.envMap.dispose();
-      this.envMap = this.pmrem.fromScene(this.envScene, 0, 1, 2000).texture;
+      this.envRT?.dispose();
+      this.envRT = this.pmrem.fromScene(this.envScene, 0, 1, 2000);
+      this.envMap = this.envRT.texture;
       scene.environment = this.envMap;
       (scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity = 0.08 + 0.42 * st.daylight;
     }
   }
 
-  dispose(): void { this.pmrem.dispose(); this.envMap?.dispose(); }
+  dispose(): void {
+    this.pmrem.dispose(); this.envRT?.dispose(); this.envRT = null; this.envMap = null;
+    this.sun.dispose();
+    this.envSky.geometry.dispose(); this.envSky.material.dispose();
+  }
 }

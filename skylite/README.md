@@ -21,7 +21,10 @@ npm run dev        # http://localhost:5173 (offline download is disabled in dev)
 npm test           # flight-model tests (vitest)
 npm run build      # production build into dist/ + offline manifest + service worker
 npm run e2e        # browser test at 1180×820 with touch, including an airplane-mode reload (needs Playwright + Chromium)
+npm run memtest    # 30-minute memory test (MINUTES=n to change); writes test-results/memory.json and .csv
 ```
+
+Before trusting it on the device, go through `IPAD_CHECKLIST.md`: it lists what only a real iPad can show.
 
 ## Deploy to GitHub Pages (step by step)
 
