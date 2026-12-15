@@ -39,10 +39,20 @@ Frames: world +X east, +Y up, +Z south. Body +X right, +Y up, +Z aft. SI units e
 - Tablet: nearest airfields, weather, fuel, weight and CG, V-speeds, checklists.
 - Rewind 10 s (65 s history). Autosave every 30 s and on background/pagehide. Resume last flight. Touchdown rate grading.
 - Debug overlay (\`): fps, frame time, physics time, draw calls, triangles, memory, terrain nodes, per-section α/CL/force.
-- Tests: 16 physics tests (vitest), including altitude hold, stall speed within 10 %, glide ratio, takeoff distance, no NaN, no energy gain without thrust, spin recovery, glider L/D, parking, wet vs dry braking, crosswind. One e2e run (Playwright, 1180×820 touch) covers the menu, offline download, airplane-mode reload, takeoff using the touch controls, every button, tablet, pause and checklist; it requires no console errors.
+- Tests (phase 1–2): 16 physics tests (vitest), including altitude hold, stall speed within 10 %, glide ratio, takeoff distance, no NaN, no energy gain without thrust, spin recovery, glider L/D, parking, wet vs dry braking, crosswind. One e2e run (Playwright, 1180×820 touch) covers the menu, offline download, airplane-mode reload, takeoff using the touch controls, every button, tablet, pause and checklist; it requires no console errors.
+
+## Phase 3 — DONE
+- Damage model (`src/physics/damage.ts`). Each joint has a strength (bending moment for wings and tails, force for other parts). Contact forces, gear sink rate and load, aerodynamic bending (over-G or overspeed) and flutter above each part's flutter speed are compared with these strengths. A failed joint detaches the part and everything outboard of it, and the sim drops that lift, drag, mass, engines and fuel. Damage below failure degrades aerodynamics. Prop strikes wreck the propeller. Wing tanks leak. Engine fires and ground fires start only from hard impacts or fuel spills, never in water. An explosion needs a very energetic impact of a fuel-carrying part.
+- Trainer wing strengths are calibrated to fail at about 1.6 × the 3.8 g limit.
+- Debris: broken-off parts become Rapier rigid bodies on a trimesh of the real terrain, with buoyancy and drag in water. Bounces raise dust or sparks.
+- Effects: pooled particles for smoke, black smoke, fire, fireballs, dust, sparks, splash, snow powder, tyre smoke, fuel vapour and flying bits. Ground marks: tyre skid marks, scrapes on asphalt, gouges in soft ground, tracks in snow. Airframe dents where impacts hit. Surfaces matter: asphalt gives sparks, grass and dirt dig in, water splashes and slows, snow sprays.
+- Accident report: cause, impact speed, vertical speed, attitude, peak cabin load, surface, parts lost, fire, and whether the occupants would likely have survived.
+- Flight recorder (30 fps, 3 min): replay with a timeline, play/pause, −5 s, speeds 0.1×–2× and free cameras. Particle emissions and debris motion are replayed too.
+- Rewind 10, 30 or 60 s from the pause menu or the accident report.
+- Crash Lab: hard landing, belly landing, wingtip strike, nose dive, cartwheel, ditching, overspeed breakup, CFIT into a mountain. Speed, angle, bank and surface (asphalt, grass, water, snow, mountain) are adjustable. Shallow scenarios are trimmed onto the requested path first.
+- Tests: 6 crash tests (gentle landing causes no damage; hard landing breaks the gear but is survivable; high-speed nose-in destroys the aircraft; a wingtip strike tears off wing parts; a dive far beyond Vne breaks up in the air; 9 g overloads the wing). The e2e run covers Crash Lab, the report, replay and rewind.
 
 ## Next
-- Phase 3: crash system (part graph, joint breakage, deformation, debris with Rapier, fire/smoke/dust/splash, skid marks), crash lab, replay with timeline, accident report.
 - Phase 4: clouds and precipitation visuals, lightning, seasons, city lights, roads, traffic, trains, ships, turbines, power lines, landmarks, carrier.
 - Phase 5: remaining 6 aircraft, hangar and paint shop, NAV/APP/autoland, VOR/ILS/GPS/map/radar, failures.
 - Phase 6: flight school, challenges, career, AI traffic, ATC, logbook, achievements.

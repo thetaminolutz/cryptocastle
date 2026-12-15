@@ -131,6 +131,28 @@ try {
   await sleep(300);
   await page.screenshot({ path: path.join(out, '08-settings.png') });
   await page.click('[data-a="back"]');
+
+  // ---- crash lab: wingtip strike → debris, accident report, slow-motion replay, rewind
+  await page.waitForSelector('[data-a="crashlab"]');
+  await page.click('[data-a="crashlab"]');
+  await page.click('[data-sc="cartwheel"]');
+  await page.click('[data-a="go"]');
+  await page.waitForSelector('.loading', { state: 'detached', timeout: 120000 });
+  await page.waitForSelector('.report', { timeout: 60000 });
+  const sum = await page.evaluate(() => window.skylite.flight.crash.dm.summary());
+  check('crash lab: aircraft breaks up', sum.crashed && sum.partsLost.length > 0, `${sum.cause}; lost ${sum.partsLost.length}`);
+  check('crash lab: debris bodies spawned', await page.evaluate(() => window.skylite.flight.crash.debris.pieces.length > 0));
+  await page.screenshot({ path: path.join(out, '09-crash-report.png') });
+  await page.click('.report [data-a="replay"]');
+  await sleep(2000);
+  check('replay plays', await page.isVisible('.replaybar'));
+  await page.screenshot({ path: path.join(out, '10-replay.png') });
+  await page.click('.replaybar [data-a="exit"]');
+  await page.evaluate(() => window.skylite.flight.rewind(60));
+  await sleep(500);
+  check('rewind restores the aircraft', await page.evaluate(() => window.skylite.flight.sim.parts.every((p) => p.attached)));
+  await page.evaluate(() => window.skylite.flight.exit());
+  await page.waitForSelector('.menu .tile', { timeout: 10000 });
 } catch (e) {
   check('run completed', false, String(e));
   await page.screenshot({ path: path.join(out, 'failure.png') }).catch(() => {});

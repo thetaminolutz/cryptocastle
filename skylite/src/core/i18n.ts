@@ -30,7 +30,17 @@ const EN = {
   runway: 'Runway', storage: 'Storage', persisted: 'Protected from automatic deletion', notPersisted: 'Storage not protected (Safari may clear it if unused for weeks)',
   offlineSize: 'Download size', checkUpdate: 'Check for updates', upToDate: 'Up to date', soundHint: 'Tap anywhere to enable sound',
   controlsTitle: 'Controls', graphicsTitle: 'Graphics', displayTitle: 'Display', dataTitle: 'Data & offline', saved: 'Saved', imported: 'Imported', noResume: 'No saved flight',
-  aircraftTrainer: 'Single-engine trainer', aircraftGlider: 'High-performance glider'
+  aircraftTrainer: 'Single-engine trainer', aircraftGlider: 'High-performance glider',
+  flutterFail: 'failed (flutter)', overloadFail: 'failed (overload)', brokeOff: 'broke off', accidentReport: 'Accident report',
+  impactSpeed: 'Impact speed', vertSpeed: 'Vertical speed', attitude: 'Attitude', pitchW: 'pitch', bankW: 'bank', peakG: 'Peak cabin load',
+  surfaceW: 'Surface', partsLost: 'Parts lost', explosion: 'explosion', fireW: 'Fire', yes: 'yes', no: 'no', aircraftW: 'Aircraft', destroyed: 'destroyed', damaged: 'damaged',
+  survivable: 'The occupants would most likely have survived.', unsurvivable: 'The occupants would most likely not have survived.',
+  watchReplay: 'Watch replay', exitReplay: 'Exit replay', nothingToReplay: 'Nothing recorded yet',
+  scenario: 'Scenario', impactAngle: 'Descent angle', bankAngleW: 'Bank angle', speedW: 'Speed', crash: 'Crash!',
+  scHardLanding: 'Hard landing', scBelly: 'Belly landing', scWingStrike: 'Wingtip strike', scNoseDive: 'Nose dive', scCartwheel: 'Cartwheel',
+  scDitching: 'Ditching on water', scBreakup: 'Overspeed breakup', scCfit: 'Into a mountain',
+  sfAsphalt: 'Runway (asphalt)', sfGrass: 'Grass field', sfWater: 'Lake', sfSnow: 'Snow', sfMountain: 'Mountain slope',
+  crashLabHint: 'Watch how the aircraft breaks apart. Afterwards open the replay in slow motion and read the accident report.'
 };
 type Dict = typeof EN;
 const DE: Dict = {
@@ -62,7 +72,17 @@ const DE: Dict = {
   runway: 'Piste', storage: 'Speicher', persisted: 'Vor automatischem Löschen geschützt', notPersisted: 'Speicher nicht geschützt (Safari löscht ihn evtl. nach Wochen ohne Nutzung)',
   offlineSize: 'Downloadgröße', checkUpdate: 'Nach Updates suchen', upToDate: 'Aktuell', soundHint: 'Tippen, um den Ton zu aktivieren',
   controlsTitle: 'Steuerung', graphicsTitle: 'Grafik', displayTitle: 'Anzeige', dataTitle: 'Daten & Offline', saved: 'Gespeichert', imported: 'Importiert', noResume: 'Kein gespeicherter Flug',
-  aircraftTrainer: 'Einmotoriger Schulflieger', aircraftGlider: 'Hochleistungs-Segelflugzeug'
+  aircraftTrainer: 'Einmotoriger Schulflieger', aircraftGlider: 'Hochleistungs-Segelflugzeug',
+  flutterFail: 'versagt (Flattern)', overloadFail: 'versagt (Überlast)', brokeOff: 'abgerissen', accidentReport: 'Unfallbericht',
+  impactSpeed: 'Aufprallgeschwindigkeit', vertSpeed: 'Sinkrate', attitude: 'Fluglage', pitchW: 'Längsneigung', bankW: 'Querneigung', peakG: 'Max. Kabinenlast',
+  surfaceW: 'Untergrund', partsLost: 'Verlorene Teile', explosion: 'Explosion', fireW: 'Feuer', yes: 'ja', no: 'nein', aircraftW: 'Flugzeug', destroyed: 'zerstört', damaged: 'beschädigt',
+  survivable: 'Die Insassen hätten sehr wahrscheinlich überlebt.', unsurvivable: 'Die Insassen hätten sehr wahrscheinlich nicht überlebt.',
+  watchReplay: 'Wiederholung ansehen', exitReplay: 'Wiederholung beenden', nothingToReplay: 'Noch nichts aufgezeichnet',
+  scenario: 'Szenario', impactAngle: 'Sinkwinkel', bankAngleW: 'Querneigung', speedW: 'Geschwindigkeit', crash: 'Crash!',
+  scHardLanding: 'Harte Landung', scBelly: 'Bauchlandung', scWingStrike: 'Flügelspitze am Boden', scNoseDive: 'Sturzflug', scCartwheel: 'Überschlag',
+  scDitching: 'Notwasserung', scBreakup: 'Zerbrechen bei Übergeschwindigkeit', scCfit: 'In einen Berg',
+  sfAsphalt: 'Piste (Asphalt)', sfGrass: 'Wiese', sfWater: 'See', sfSnow: 'Schnee', sfMountain: 'Berghang',
+  crashLabHint: 'Sieh zu, wie das Flugzeug zerbricht. Danach die Wiederholung in Zeitlupe ansehen und den Unfallbericht lesen.'
 };
 
 let current: Dict = EN;

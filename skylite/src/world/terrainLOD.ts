@@ -88,7 +88,7 @@ function treeGeometries(): [THREE.BufferGeometry, THREE.BufferGeometry] {
     return g;
   };
   const merge = (parts: THREE.BufferGeometry[]) => {
-    const geoms = parts.map((g) => g.toNonIndexed());
+    const geoms = parts.map((g) => (g.index ? g.toNonIndexed() : g));
     let n = 0;
     for (const g of geoms) n += g.getAttribute('position').count;
     const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Float32Array(n * 3);

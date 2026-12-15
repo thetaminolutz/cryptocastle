@@ -4,7 +4,8 @@ Skylite is a flight simulator that runs in the browser and is built for an iPad 
 
 - Physics: custom 6-DOF blade-element flight model at a fixed 120 Hz, with an ISA atmosphere, propeller blade elements, ground effect, stalls and spins, and gear suspension with tyre friction.
 - World: 200 × 200 km, generated from a fixed seed and streamed in Web Workers. It has 7 regions and 17 fictional airfields.
-- Stack: TypeScript, Vite, Three.js (WebGL2). Rapier (WASM) handles crash debris (phase 3).
+- Crashes: airframe built as a graph of parts with joint strengths; parts break off as Rapier rigid bodies; smoke, fire, dust, sparks, splashes, ground marks; accident report; slow-motion replay; rewind; Crash Lab.
+- Stack: TypeScript, Vite, Three.js (WebGL2), Rapier (WASM) for debris.
 
 See `PROGRESS.md` for what is built and what is still to come, and `CREDITS.md` for asset sources.
 

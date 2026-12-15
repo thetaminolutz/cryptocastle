@@ -27,6 +27,7 @@ import type { AudioEngine } from '../audio/audio';
 import { presetValues, saveSettings, type Settings } from '../core/settings';
 import { t } from '../core/i18n';
 import * as store from '../core/storage';
+import { CrashController, crashLabSpawn, type CrashLabConfig } from './crash';
 
 export type StartKind = 'runway' | 'air' | 'final' | 'apron';
 
@@ -40,6 +41,7 @@ export interface FlightConfig {
   hours: number;
   fuel: number;        // 0..1 of capacity
   livery?: Livery;
+  crashLab?: CrashLabConfig;
 }
 
 export interface SavedFlight { cfg: FlightConfig; snap: SimSnapshot; hours: number; savedAt: number; weatherTime: number }
@@ -77,17 +79,17 @@ export class FlightSession {
   onOpenSettings: () => void = () => {};
 
   private acc = 0;
-  private prevPos = new THREE.Vector3();
-  private prevQ = new THREE.Quaternion();
+  prevPos = new THREE.Vector3();
+  prevQ = new THREE.Quaternion();
   private curPos = new THREE.Vector3();
-  private curQ = new THREE.Quaternion();
+  curQ = new THREE.Quaternion();
   private renderDatum = new THREE.Vector3();
   private renderQ = new THREE.Quaternion();
   private datumWorld = new THREE.Vector3();
   private raf = 0;
   private last = 0;
   private lastRender = 0;
-  private time = 0;
+  time = 0;
   private sea: THREE.Mesh;
   private lakes: THREE.Group;
   private waterMat: THREE.MeshStandardMaterial;
@@ -96,7 +98,7 @@ export class FlightSession {
   private saveTimer = 20;
   private airborneTime = 0;
   private lastVs = 0;
-  private crashed = false;
+  crash!: CrashController;
   private impactCooldown = 0;
   private starterTimer = 0;
   private loadingEl: HTMLDivElement;
@@ -115,7 +117,7 @@ export class FlightSession {
   private hideHandler = () => { this.autosave(); };
   private resizeHandler = () => this.onResize();
 
-  constructor(cfg: FlightConfig, private rs: RenderSystem, private settings: Settings, private audio: AudioEngine, uiRoot: HTMLElement, resume?: SavedFlight) {
+  constructor(cfg: FlightConfig, public rs: RenderSystem, public settings: Settings, public audio: AudioEngine, uiRoot: HTMLElement, resume?: SavedFlight) {
     this.cfg = cfg;
     this.def = AIRCRAFT[cfg.aircraft] ?? Object.values(AIRCRAFT)[0];
     this.env.weather.set(WEATHER_PRESETS[cfg.weather] ?? WEATHER_PRESETS.clear, true);
@@ -194,7 +196,7 @@ export class FlightSession {
     this.sim.datumWorld(this.datumWorld);
     this.origin.set(Math.round(this.datumWorld.x / 100) * 100, 0, Math.round(this.datumWorld.z / 100) * 100);
     this.cams.setMode(this.def.id === 'glider' || cfg.start !== 'apron' ? 'chase' : 'cockpit');
-    this.hookEvents();
+    this.crash = new CrashController(this);
     this.audio.setAircraft(this.sim);
     this.updateLabels();
     document.addEventListener('visibilitychange', this.visHandler);
@@ -222,6 +224,7 @@ export class FlightSession {
     // fuel
     sim.fuel = sim.fuel.map((_, i) => def.tanks[i].capacity * clamp(cfg.fuel, 0.05, 1));
     sim.updateMass();
+    if (cfg.crashLab) { crashLabSpawn(sim, cfg.crashLab); sim.updateMass(); this.touch.setThrottle(sim.controls.throttle); return; }
     let start = cfg.start;
     if (!def.engines.length && (start === 'runway' || start === 'apron')) start = 'air'; // gliders: launch in the air (winch/aerotow later)
     const thrX = cx - dir.x * (rw.length / 2 - Math.min(40, rw.length * 0.1)), thrZ = cz - dir.z * (rw.length / 2 - Math.min(40, rw.length * 0.1));
@@ -275,18 +278,6 @@ export class FlightSession {
   private rhoAt(alt: number): number { return 1.225 * Math.pow(1 - 2.2558e-5 * alt, 4.2559); }
 
   // ------------------------------------------------------------ events
-  private hookEvents(): void {
-    this.sim.onContact = (e) => {
-      if (this.impactCooldown > 0 || e.normalSpeed < 1.5) return;
-      this.impactCooldown = 0.12;
-      this.audio.impact(clamp(e.normalSpeed / 15, 0.05, 1), e.surface !== 'water' && e.surface !== 'grass' && e.surface !== 'snow');
-      if (e.normalSpeed > 7 && !this.crashed) {
-        this.crashed = true;
-        this.hud.flash(t('crashed'), 6);
-      }
-    };
-  }
-
   private bindTap(): void {
     let down: { x: number; y: number; t: number; id: number } | null = null;
     this.container.addEventListener('pointerdown', (e) => {
@@ -390,6 +381,21 @@ export class FlightSession {
 
   // ------------------------------------------------------------ overlays
   private closeOverlay(): void { this.overlay?.remove(); this.overlay = null; }
+  closeOverlayPublic(): void { this.closeOverlay(); }
+
+  /** Generic overlay with [data-a] buttons. */
+  showOverlay(html: string, onAction: (a: string) => void): void {
+    this.closeOverlay();
+    const o = document.createElement('div');
+    o.className = 'overlay';
+    o.innerHTML = html;
+    o.addEventListener('click', (e) => { const a = (e.target as HTMLElement).dataset?.a; if (a) onAction(a); });
+    this.container.appendChild(o);
+    this.overlay = o;
+  }
+
+  /** Reset interpolation after the sim state was set from outside (replay exit). */
+  syncPose(): void { this.prevPos.copy(this.sim.pos); this.prevQ.copy(this.sim.q); this.acc = 0; }
 
   private showPauseMenu(): void {
     this.closeOverlay();
@@ -397,6 +403,8 @@ export class FlightSession {
     o.className = 'overlay pause';
     o.innerHTML = `<div class="panel"><h2>${t('paused')}</h2>
       <button data-a="resume" class="primary">${t('resumeFlight')}</button>
+      <button data-a="replay">${t('watchReplay')}</button>
+      <div class="row"><button data-a="r10">⟲ 10 s</button><button data-a="r30">⟲ 30 s</button><button data-a="r60">⟲ 60 s</button></div>
       <button data-a="restart">${t('restart')}</button>
       <button data-a="checklist">${t('checklist')}</button>
       <button data-a="layout">${t('layoutEdit')}</button>
@@ -407,6 +415,8 @@ export class FlightSession {
       if (!a) return;
       if (a === 'resume') this.togglePause(false);
       else if (a === 'restart') this.restart();
+      else if (a === 'replay') { this.closeOverlay(); this.paused = false; this.crash.enterReplay(); }
+      else if (a === 'r10' || a === 'r30' || a === 'r60') { this.paused = false; this.rewind(Number(a.slice(1))); }
       else if (a === 'checklist') this.showChecklist();
       else if (a === 'layout') this.editLayout();
       else if (a === 'settings') this.onOpenSettings();
@@ -488,10 +498,12 @@ export class FlightSession {
     while (i > 0 && this.history[i].t > target) i--;
     const h = this.history[i];
     if (!h) { this.hud.flash(t('nothingToRewind'), 1.5); return; }
+    this.crash.exitReplay();
+    this.closeOverlay();
     this.sim.restore(h.snap);
     this.history.length = i + 1;
     this.prevPos.copy(this.sim.pos); this.prevQ.copy(this.sim.q);
-    this.crashed = false;
+    this.crash.reset(h.t);
     this.ap.disengage();
     this.touch.setThrottle(this.sim.controls.throttle);
     this.hud.flash(`⟲ ${Math.round(seconds)} s`, 1.5);
@@ -499,7 +511,7 @@ export class FlightSession {
   }
 
   async autosave(): Promise<void> {
-    if (!this.ready || this.crashed || !this.sim.isFinite()) return;
+    if (!this.ready || this.crash.crashed || this.crash.replay || this.cfg.crashLab || !this.sim.isFinite()) return;
     const s: SavedFlight = { cfg: this.cfg, snap: this.sim.snapshot(), hours: this.sky.hours, savedAt: Date.now(), weatherTime: this.env.weather.time };
     try { await store.put('flight.last', JSON.parse(JSON.stringify(s))); } catch { /* storage unavailable */ }
   }
@@ -524,9 +536,10 @@ export class FlightSession {
 
   restart(): void {
     this.closeOverlay();
+    this.crash.exitReplay();
     this.sim.restore(this.initial);
     this.history = [];
-    this.crashed = false;
+    this.crash.reset(null);
     this.ap.disengage();
     this.prevPos.copy(this.sim.pos); this.prevQ.copy(this.sim.q);
     this.touch.setThrottle(this.sim.controls.throttle);
@@ -577,7 +590,10 @@ export class FlightSession {
 
     // physics
     const t0 = performance.now();
-    if (this.ready && !this.paused) {
+    if (this.crash.replay) {
+      this.crash.preFrame(dtReal);
+      this.prevPos.copy(sim.pos); this.prevQ.copy(sim.q); this.acc = 0;
+    } else if (this.ready && !this.paused) {
       this.acc += dtReal * this.slowmo;
       let n = 0;
       while (this.acc >= DT && n < 24) {
@@ -586,6 +602,7 @@ export class FlightSession {
         if (!this.ap.on || !this.ap.spdOn) sim.controls.throttle = pi.throttle;
         this.ap.apply(sim, DT);
         sim.step(DT);
+        this.crash.afterStep(DT);
         this.acc -= DT; n++;
       }
       if (n === 24) this.acc = 0;
@@ -638,8 +655,9 @@ export class FlightSession {
     });
 
     // HUD, warnings, audio
-    this.hud.warnings = this.ready ? this.computeWarnings(dtReal) : [];
-    this.hud.draw(dtReal, sim, inside, { ap: this.ap.modeText, replay: false, paused: this.paused });
+    this.hud.warnings = this.ready && !this.crash.replay && !this.crash.crashed ? this.computeWarnings(dtReal) : [];
+    this.crash.frame(dtReal, this.ready && !this.paused);
+    this.hud.draw(dtReal, sim, inside, { ap: this.ap.modeText, replay: !!this.crash.replay, paused: this.paused });
     const cam = this.cams.camera;
     cam.updateMatrixWorld();
     _v.copy(this.renderDatum).applyMatrix4(cam.matrixWorldInverse);
@@ -735,6 +753,7 @@ export class FlightSession {
     document.removeEventListener('visibilitychange', this.visHandler);
     window.removeEventListener('pagehide', this.hideHandler);
     window.removeEventListener('resize', this.resizeHandler);
+    this.crash.dispose();
     this.terrain.dispose_all();
     this.airports.dispose();
     this.model.dispose();

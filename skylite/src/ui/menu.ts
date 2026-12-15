@@ -5,6 +5,7 @@ import type { OfflineManager } from '../offline/offline';
 import { AIRCRAFT_LIST } from '../aircraft';
 import { AIRPORTS, runwayNames } from '../world/airports';
 import type { FlightConfig, SavedFlight, StartKind } from '../game/flight';
+import { CRASH_PRESETS, type CrashLabConfig, type CrashScenario, type CrashSurface } from '../game/crash';
 import * as store from '../core/storage';
 
 
@@ -49,7 +50,7 @@ export class Menu {
         <div class="mcol">
           ${resume ? `<button class="tile primary" data-a="resume"><span>${t('resume')}</span><small>${esc(AIRCRAFT_LIST.find((a) => a.id === resume.cfg.aircraft)?.name ?? '')} · ${new Date(resume.savedAt).toLocaleString()}</small></button>` : ''}
           <button class="tile ${resume ? '' : 'primary'}" data-a="free"><span>${t('freeFlight')}</span><small>${AIRCRAFT_LIST.length} ${t('aircraft')} · ${AIRPORTS.filter((a) => !a.carrier).length} ${t('airport')}</small></button>
-          ${soon('flightSchool')}${soon('challenges')}${soon('career')}${soon('crashLab')}${soon('daily')}${soon('hangar')}${soon('logbook')}
+          ${soon('flightSchool')}${soon('challenges')}${soon('career')}<button class="tile" data-a="crashlab"><span>${t('crashLab')}</span><small>${t('scHardLanding')} · ${t('scCartwheel')} · ${t('scDitching')} …</small></button>${soon('daily')}${soon('hangar')}${soon('logbook')}
           <button class="tile" data-a="settings"><span>${t('settings')}</span></button>
         </div>
         <div class="mcol"><div class="card offline" id="offcard"></div></div>
@@ -57,6 +58,7 @@ export class Menu {
       <div class="ver">${t('version')} ${__APP_VERSION__}</div>`);
     this.root.querySelector('[data-a="free"]')!.addEventListener('click', () => this.freeFlight());
     this.root.querySelector('[data-a="settings"]')!.addEventListener('click', () => this.settingsScreen());
+    this.root.querySelector('[data-a="crashlab"]')!.addEventListener('click', () => this.crashLab());
     this.root.querySelector('[data-a="resume"]')?.addEventListener('click', () => { if (resume) this.host.startFlight(resume.cfg, resume); });
     for (const b of this.root.querySelectorAll('[data-soon]')) b.addEventListener('click', () => { b.classList.add('shake'); setTimeout(() => b.classList.remove('shake'), 400); });
     const card = this.root.querySelector<HTMLDivElement>('#offcard')!;
@@ -140,6 +142,48 @@ export class Menu {
       this.lastCfg = c;
       try { localStorage.setItem('skylite.lastConfig', JSON.stringify(c)); } catch { /* ignore */ }
       this.host.startFlight(c);
+    });
+  }
+
+  // ------------------------------------------------------------ crash lab
+  crashLab(): void {
+    const sc: [CrashScenario, TKey][] = [['hardLanding', 'scHardLanding'], ['belly', 'scBelly'], ['wingStrike', 'scWingStrike'], ['noseDive', 'scNoseDive'],
+      ['cartwheel', 'scCartwheel'], ['ditching', 'scDitching'], ['breakup', 'scBreakup'], ['cfit', 'scCfit']];
+    const sf: [CrashSurface, TKey][] = [['asphalt', 'sfAsphalt'], ['grass', 'sfGrass'], ['water', 'sfWater'], ['snow', 'sfSnow'], ['mountain', 'sfMountain']];
+    let cl: CrashLabConfig = { scenario: 'hardLanding', ...CRASH_PRESETS.hardLanding };
+    let aircraft = AIRCRAFT_LIST[0].id;
+    this.screen(`
+      <div class="mhead"><button class="back" data-a="back">‹ ${t('back')}</button><h2>${t('crashLab')}</h2></div>
+      <p class="small">${t('crashLabHint')}</p>
+      <div class="ff">
+        <section><h3>${t('scenario')}</h3><div class="acgrid">${sc.map(([v, k]) => `<button class="ac" data-sc="${v}"><b>${t(k)}</b></button>`).join('')}</div></section>
+        <section class="opts">
+          <label>${t('aircraft')}<select id="cac">${AIRCRAFT_LIST.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></label>
+          <label>${t('surfaceW')}<select id="csf">${sf.map(([v, k]) => `<option value="${v}">${t(k)}</option>`).join('')}</select></label>
+          <label>${t('speedW')} <span id="vsp"></span><input type="range" id="csp" min="30" max="260" step="5"></label>
+          <label>${t('impactAngle')} <span id="van"></span><input type="range" id="can" min="0" max="80" step="1"></label>
+          <label>${t('bankAngleW')} <span id="vbk"></span><input type="range" id="cbk" min="0" max="90" step="5"></label>
+          <button class="primary big" data-a="go">${t('crash')}</button>
+        </section>
+      </div>`);
+    const $ = <E extends HTMLElement>(q: string) => this.root.querySelector<E>(q)!;
+    const sync = () => {
+      for (const b of this.root.querySelectorAll<HTMLElement>('[data-sc]')) b.classList.toggle('sel', b.dataset.sc === cl.scenario);
+      $<HTMLSelectElement>('#csf').value = cl.surface;
+      $<HTMLInputElement>('#csp').value = String(cl.speed); $('#vsp').textContent = `${cl.speed} kt`;
+      $<HTMLInputElement>('#can').value = String(cl.angle); $('#van').textContent = `${cl.angle}°`;
+      $<HTMLInputElement>('#cbk').value = String(cl.bank); $('#vbk').textContent = `${cl.bank}°`;
+    };
+    sync();
+    $('[data-a="back"]').addEventListener('click', () => this.main());
+    for (const b of this.root.querySelectorAll<HTMLElement>('[data-sc]')) b.addEventListener('click', () => { const k = b.dataset.sc as CrashScenario; cl = { scenario: k, ...CRASH_PRESETS[k] }; sync(); });
+    $<HTMLSelectElement>('#cac').addEventListener('change', (e) => { aircraft = (e.target as HTMLSelectElement).value; });
+    $<HTMLSelectElement>('#csf').addEventListener('change', (e) => { cl.surface = (e.target as HTMLSelectElement).value as CrashSurface; });
+    $<HTMLInputElement>('#csp').addEventListener('input', (e) => { cl.speed = Number((e.target as HTMLInputElement).value); sync(); });
+    $<HTMLInputElement>('#can').addEventListener('input', (e) => { cl.angle = Number((e.target as HTMLInputElement).value); sync(); });
+    $<HTMLInputElement>('#cbk').addEventListener('input', (e) => { cl.bank = Number((e.target as HTMLInputElement).value); sync(); });
+    $('[data-a="go"]').addEventListener('click', () => {
+      this.host.startFlight({ aircraft, airport: 'SKLI', runway: 0, end: 0, start: 'air', weather: 'clear', hours: 13, fuel: 0.6, crashLab: { ...cl } });
     });
   }
 
