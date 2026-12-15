@@ -100,7 +100,7 @@ Frames: world +X east, +Y up, +Z south. Body +X right, +Y up, +Z aft. SI units e
 - Settings: ATC voice on/off.
 - `IPAD_CHECKLIST.md` (German): what to check on the real device: install and offline, frame rates per preset, touch, sound and speech, background/rotation/context loss, content, storage.
 
-Memory test result: pending (run in progress).
+Memory test result (30 min, 89 samples, headless Chromium with SwiftShader): **passed**. JS heap at each new flight start: 31.5 / 31.4 / 32.2 / 31.3 / 31.4 MB, and 32.5 MB at the end (+0.9 MB over 30 minutes). Peak heap during flight: 99.6 MB. Textures: 7 at the start and 7 at the end. Geometries go up and down with terrain and town streaming (peak about 1100 in flight, 134 at the end). No crash and no console errors. On the iPad, Safari's real memory use also includes GPU buffers and the WASM heap; Chromium's counters don't show those, so check it there (checklist).
 
 ## Known limitations
 - Not yet tested on a real iPad (see `IPAD_CHECKLIST.md`). Frame rates, memory on iPadOS Safari, touch feel, audio and speech, Add to Home Screen, storage persistence and context loss on the device are therefore unverified. All browser tests ran in headless Chromium with SwiftShader (software WebGL) at 1180×820.
