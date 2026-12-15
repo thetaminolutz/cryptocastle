@@ -2,6 +2,7 @@
 // once all four children are ready, so there are never holes. Vertices geomorph toward
 // the parent level near the LOD boundary (vertex shader), so there is no popping.
 import * as THREE from 'three';
+import { cloudData, CLOUD_S, CLOUD_PERIOD } from './cloudField';
 import { GRID, LEAF_SIZE, WORLD_HALF } from './terrain';
 import type { NodeRequest, NodeResult } from './terrainWorker';
 import TerrainWorker from './terrainWorker?worker';
@@ -23,6 +24,11 @@ interface Node {
 
 export interface TerrainUniforms {
   uOrigin: { value: THREE.Vector3 };
+  uCloudMap: { value: THREE.DataTexture };
+  /** x coverage, y/z cloud-field offset (wind drift + sun projection), w shadow strength */
+  uCloud: { value: THREE.Vector4 };
+  /** season tint multiplier for the ground */
+  uTint: { value: THREE.Color };
   uDetail: { value: THREE.Texture | null };
   uTreeFade: { value: THREE.Vector2 };
 }
@@ -143,6 +149,9 @@ export class TerrainLOD {
   constructor(workerCount: number) {
     this.uniforms = {
       uOrigin: { value: new THREE.Vector3() },
+      uCloudMap: { value: (() => { const t = new THREE.DataTexture(cloudData, CLOUD_S, CLOUD_S); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t; })() },
+      uCloud: { value: new THREE.Vector4(0, 0, 0, 0) },
+      uTint: { value: new THREE.Color(1, 1, 1) },
       uDetail: { value: detailTexture() },
       uTreeFade: { value: new THREE.Vector2(1500, 1900) }
     };
@@ -151,6 +160,9 @@ export class TerrainLOD {
     this.material.onBeforeCompile = (sh) => {
       sh.uniforms.uOrigin = u.uOrigin;
       sh.uniforms.uDetail = u.uDetail;
+      sh.uniforms.uCloudMap = u.uCloudMap;
+      sh.uniforms.uCloud = u.uCloud;
+      sh.uniforms.uTint = u.uTint;
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nattribute vec2 aMorph;\nvarying vec3 vWorldT;\nvarying float vDist;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -160,7 +172,7 @@ export class TerrainLOD {
           vWorldT = (modelMatrix * vec4(transformed, 1.0)).xyz;
           vDist = dM;`);
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform vec3 uOrigin;\nuniform sampler2D uDetail;\nvarying vec3 vWorldT;\nvarying float vDist;')
+        .replace('#include <common>', '#include <common>\nuniform vec3 uOrigin;\nuniform sampler2D uDetail;\nuniform sampler2D uCloudMap;\nuniform vec4 uCloud;\nuniform vec3 uTint;\nvarying vec3 vWorldT;\nvarying float vDist;')
         .replace('#include <color_fragment>', `#include <color_fragment>
           vec2 wp = vWorldT.xz + uOrigin.xz;
           float d1 = texture2D(uDetail, wp / 24.0).r;
@@ -168,9 +180,12 @@ export class TerrainLOD {
           float d3 = texture2D(uDetail, wp / 1900.0).r;
           float near = 1.0 - smoothstep(300.0, 2500.0, vDist);
           float detail = mix(1.0, d1 * 1.25, near * 0.55) * mix(1.0, d2 * 1.25, 0.45) * mix(1.0, d3 * 1.25, 0.35);
-          diffuseColor.rgb *= detail;`);
+          diffuseColor.rgb *= detail * uTint;
+          float cv = texture2D(uCloudMap, (wp + uCloud.yz) / ${CLOUD_PERIOD.toFixed(1)}).r;
+          float cs = smoothstep(1.0 - uCloud.x, 1.0 - uCloud.x + 0.18, cv);
+          diffuseColor.rgb *= 1.0 - cs * uCloud.w;`);
     };
-    this.material.customProgramCacheKey = () => 'terrain-v1';
+    this.material.customProgramCacheKey = () => 'terrain-v2';
     this.treeMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
     this.treeMaterial.onBeforeCompile = (sh) => {
       sh.uniforms.uTreeFade = u.uTreeFade;

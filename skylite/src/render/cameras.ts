@@ -7,6 +7,7 @@ import { AIRPORT_GEO } from '../world/terrain';
 export type CamMode = 'cockpit' | 'chase' | 'orbit' | 'wing' | 'window' | 'tail' | 'gear' | 'tower' | 'flyby' | 'drone' | 'cinematic';
 export const CAM_CYCLE: CamMode[] = ['chase', 'orbit', 'wing', 'window', 'tail', 'gear', 'tower', 'flyby', 'drone', 'cinematic'];
 
+const _fw = new THREE.Vector3(), _vc = new THREE.Vector3();
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler(0, 0, 0, 'YXZ');
 
 export class CameraRig {
@@ -94,7 +95,7 @@ export class CameraRig {
       if (mode === 'orbit') this.orbitYaw += dt * 0.15;
     }
     const cam = this.camera;
-    const fwd = _v2.set(0, 0, -1).applyQuaternion(quat);
+    const fwd = _fw.set(0, 0, -1).applyQuaternion(quat);
     let fov = this.baseFov;
     const body = (x: number, y: number, z: number) => _v.set(x, y, z).applyQuaternion(quat).add(datumWorld);
     switch (mode) {
@@ -216,7 +217,7 @@ export class CameraRig {
         if (!this.chaseInit) { this.chaseFwd.copy(dirTarget); this.chaseInit = true; }
         this.chaseFwd.lerp(dirTarget, 1 - Math.exp(-dt * 3)).normalize();
         const dist = (len * 1.6 + span * 0.45 + 6) * this.chaseDist;
-        const target = _v2.copy(datumWorld).addScaledVector(this.chaseFwd, -dist).add(_v.set(0, dist * 0.22, 0));
+        const target = _vc.copy(datumWorld).addScaledVector(this.chaseFwd, -dist).add(_v.set(0, dist * 0.22, 0));
         // orbit offset from dragging
         const rel = target.sub(datumWorld);
         rel.applyAxisAngle(_v.set(0, 1, 0), this.orbitYaw - Math.PI);

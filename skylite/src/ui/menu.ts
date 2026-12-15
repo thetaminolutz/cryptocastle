@@ -4,7 +4,8 @@ import { saveSettings, type Settings } from '../core/settings';
 import type { OfflineManager } from '../offline/offline';
 import { AIRCRAFT_LIST } from '../aircraft';
 import { AIRPORTS, runwayNames } from '../world/airports';
-import type { FlightConfig, SavedFlight, StartKind } from '../game/flight';
+import type { FlightConfig, SavedFlight, Season, StartKind } from '../game/flight';
+import { WEATHER_PRESETS, type WeatherParams } from '../world/weather';
 import { CRASH_PRESETS, type CrashLabConfig, type CrashScenario, type CrashSurface } from '../game/crash';
 import * as store from '../core/storage';
 
@@ -96,12 +97,21 @@ export class Menu {
   // ------------------------------------------------------------ free flight
   freeFlight(): void {
     const c = { ...this.lastCfg };
-    const airports = AIRPORTS.filter((a) => !a.carrier);
+    const airports = AIRPORTS;
     const opt = <T extends string | number>(v: T, label: string, cur: T) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${esc(label)}</option>`;
     const weathers: [string, TKey][] = [['clear', 'wClear'], ['scattered', 'wScattered'], ['overcast', 'wOvercast'], ['rain', 'wRain'], ['storm', 'wStorm'], ['fog', 'wFog'], ['snow', 'wSnow'], ['crosswind', 'wCrosswind']];
     const times: [number, TKey][] = [[6.3, 'dawn'], [11, 'daytime'], [19.6, 'dusk'], [23, 'night']];
     const fuels: [number, TKey][] = [[1, 'fuelFull'], [0.5, 'fuelHalf'], [0.25, 'fuelQuarter']];
     const starts: [StartKind, TKey][] = [['runway', 'startRunway'], ['apron', 'startApron'], ['final', 'startFinal'], ['air', 'startAir']];
+    const seasons: Season[] = ['spring', 'summer', 'autumn', 'winter'];
+    // weather fine-tuning sliders: [key, label, min, max, step, unit]
+    const wxs: [keyof WeatherParams, TKey, number, number, number, string][] = [
+      ['windDir', 'windDir', 0, 359, 1, '°'], ['windSpeed', 'windSpeed', 0, 45, 1, ' kt'], ['gusts', 'gusts', 0, 30, 1, ' kt'], ['turbulence', 'turbulence', 0, 1, 0.05, ''],
+      ['clouds', 'clouds', 0, 1, 0.05, ''], ['cloudBase', 'cloudBase', 150, 3000, 50, ' m'], ['rain', 'rain', 0, 1, 0.05, ''], ['snow', 'snow', 0, 1, 0.05, ''],
+      ['fog', 'fog', 0, 1, 0.05, ''], ['storm', 'storm', 0, 1, 0.05, ''], ['tempC', 'temperature', -25, 40, 1, ' °C']
+    ];
+    const wxVal = (k: keyof WeatherParams) => (c.wx?.[k] ?? (WEATHER_PRESETS[c.weather] ?? WEATHER_PRESETS.clear)[k]) as number;
+    const fmt = (v: number, step: number, unit: string) => (step < 1 ? Math.round(v * 100) + '%' : Math.round(v) + unit);
     this.screen(`
       <div class="mhead"><button class="back" data-a="back">‹ ${t('back')}</button><h2>${t('freeFlight')}</h2></div>
       <div class="ff">
@@ -113,6 +123,10 @@ export class Menu {
           <label>${t('runway')}<select id="rw"></select></label>
           <label>${t('start')}<select id="st">${starts.map(([v, k]) => opt(v, t(k), c.start)).join('')}</select></label>
           <label>${t('weather')}<select id="wx">${weathers.map(([v, k]) => opt(v, t(k), c.weather)).join('')}</select></label>
+          <label>${t('season')}<select id="se">${seasons.map((v) => opt(v, t(v), c.season ?? 'summer')).join('')}</select></label>
+          <details class="wxd"><summary>${t('wxDetails')}</summary>
+            ${wxs.map(([k, l, mn, mx, st, u]) => `<label>${t(l)} <span data-wv="${k}">${fmt(wxVal(k), st, u)}</span><input type="range" data-wx="${k}" min="${mn}" max="${mx}" step="${st}" value="${wxVal(k)}"></label>`).join('')}
+          </details>
           <label>${t('time')}<select id="tm">${times.map(([v, k]) => opt(v, t(k), c.hours)).join('')}</select></label>
           <label>${t('fuel')}<select id="fu">${fuels.map(([v, k]) => opt(v, t(k), c.fuel)).join('')}</select></label>
           <button class="primary big" data-a="fly">${t('fly')}</button>
@@ -135,7 +149,19 @@ export class Menu {
     $<HTMLSelectElement>('#ap').addEventListener('change', (e) => { c.airport = (e.target as HTMLSelectElement).value; c.runway = 0; c.end = 0; fillRunways(); });
     $<HTMLSelectElement>('#rw').addEventListener('change', (e) => { const [r, en] = (e.target as HTMLSelectElement).value.split(':').map(Number); c.runway = r; c.end = en as 0 | 1; });
     $<HTMLSelectElement>('#st').addEventListener('change', (e) => { c.start = (e.target as HTMLSelectElement).value as StartKind; });
-    $<HTMLSelectElement>('#wx').addEventListener('change', (e) => { c.weather = (e.target as HTMLSelectElement).value; });
+    const syncWx = () => {
+      for (const [k, , , , st, u] of wxs) {
+        const v = wxVal(k);
+        this.root.querySelector<HTMLInputElement>(`[data-wx="${k}"]`)!.value = String(v);
+        this.root.querySelector(`[data-wv="${k}"]`)!.textContent = fmt(v, st, u);
+      }
+    };
+    $<HTMLSelectElement>('#wx').addEventListener('change', (e) => { c.weather = (e.target as HTMLSelectElement).value; c.wx = undefined; syncWx(); });
+    $<HTMLSelectElement>('#se').addEventListener('change', (e) => { c.season = (e.target as HTMLSelectElement).value as Season; });
+    for (const inp of this.root.querySelectorAll<HTMLInputElement>('[data-wx]')) inp.addEventListener('input', () => {
+      c.wx = { ...(c.wx ?? {}), [inp.dataset.wx!]: Number(inp.value) };
+      syncWx();
+    });
     $<HTMLSelectElement>('#tm').addEventListener('change', (e) => { c.hours = Number((e.target as HTMLSelectElement).value); });
     $<HTMLSelectElement>('#fu').addEventListener('change', (e) => { c.fuel = Number((e.target as HTMLSelectElement).value); });
     $('[data-a="fly"]').addEventListener('click', () => {

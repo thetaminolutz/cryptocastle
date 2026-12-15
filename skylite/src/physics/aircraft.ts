@@ -27,7 +27,12 @@ export interface Environment {
   isaDev: number;
   /** ice accretion rate (kg/s per m² of wing) at a point; 0 when not in icing conditions */
   icing(x: number, y: number, z: number): number;
+  /** solid obstacles (buildings, towers, wires, ship hulls): penetration depth and outward normal */
+  obstacle?(x: number, y: number, z: number, out: ObstacleContact): ObstacleContact | null;
 }
+
+export interface ObstacleContact { pen: number; nx: number; ny: number; nz: number; kind: string }
+const _obs: ObstacleContact = { pen: 0, nx: 0, ny: 1, nz: 0, kind: '' };
 
 export interface SurfaceProps { mu: number; roll: number; slide: number; dig: number; sparks: boolean; dust: number }
 export const SURFACES: Record<Surface, SurfaceProps> = {
@@ -883,9 +888,16 @@ export class AircraftSim {
       if (!part || !part.attached) continue;
       const pw = this.pointToWorld(pr.pos, pr.world);
       this.env.ground(pw.x, pw.z, _g);
-      const pen = _g.h - pw.y;
-      if (pen <= 0) continue;
+      let pen = _g.h - pw.y;
       const n = _t3.set(_g.nx, _g.ny, _g.nz);
+      if (this.env.obstacle) {
+        const o = this.env.obstacle(pw.x, pw.y, pw.z, _obs);
+        if (o && o.pen > pen) {
+          pen = o.pen; n.set(o.nx, o.ny, o.nz);
+          _g.surface = o.kind === 'wire' ? 'grass' : o.kind === 'ship' ? 'deck' : 'concrete';
+        }
+      }
+      if (pen <= 0) continue;
       const vC = this.pointVelocity(pr.pos, _t5);
       const vn = vC.dot(n);
       pr.surface = _g.surface;

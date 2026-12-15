@@ -52,8 +52,20 @@ Frames: world +X east, +Y up, +Z south. Body +X right, +Y up, +Z aft. SI units e
 - Crash Lab: hard landing, belly landing, wingtip strike, nose dive, cartwheel, ditching, overspeed breakup, CFIT into a mountain. Speed, angle, bank and surface (asphalt, grass, water, snow, mountain) are adjustable. Shallow scenarios are trimmed onto the requested path first.
 - Tests: 6 crash tests (gentle landing causes no damage; hard landing breaks the gear but is survivable; high-speed nose-in destroys the aircraft; a wingtip strike tears off wing parts; a dive far beyond Vne breaks up in the air; 9 g overloads the wing). The e2e run covers Crash Lab, the report, replay and rewind.
 
+## Phase 4 — DONE
+- World features (`src/world/features.ts`, pure data shared by physics, rendering and tests): 15 towns (one city with downtown towers, ~8,000 buildings in total, generated lazily per town), a 650 km road network between towns and airfields with bridges and viaducts, a 104 km railway, 8 ship routes, the aircraft carrier, 4 wind farms (61 turbines, one offshore), 3 power lines (353 pylons, 1,050 sagging wires), a stadium, 5 lighthouses and 6 hidden landmarks.
+- Collisions: buildings, turbine towers and rotors, pylons, wires, the stadium, lighthouses, landmarks and the carrier hull are solid obstacles. The contact probes take the deepest penetration with an outward normal, so a side impact pushes sideways and loads the joints like any other impact. Flying into a tower destroys the aircraft; a wire strike snags the part that hits it.
+- Carrier: a static deck at 18 m with its own ground surface, so you can take off from it and land on it (choose SKCV in free flight). Edge lights at night. Arrestor wires are visual only for now.
+- Rendering (`src/render/worldDetail.ts`): instanced buildings with procedural windows that light up at night, draped road and rail ribbons, bridge pillars, ~600 cars driving on the right with head- and tail-lights, a shuttling train, ships with wakes, turbines that face the wind and spin with wind speed and have blinking red beacons, lattice pylons and catenary wires, a stadium with floodlights, lighthouses with rotating beams, landmarks. Town light carpets are visible from far away at night.
+- Weather visuals (`src/render/weatherFx.ts`): cumulus built from instanced billboard puffs, placed from a tileable coverage field. The same field drives the cloud shadows in the terrain shader, so shadows line up with the clouds (projected along the sun direction) and drift with the wind. Overcast deck, fog inside clouds, darker haze under an overcast deck, rain streaks stretched along the relative airflow, snowflakes, lightning bolts with sky flashes and distance-delayed thunder.
+- Wet runways turn dark and reflective; snow-covered ones lighter. Ice on paved surfaces below 0 °C when wet (physics already existed).
+- Seasons: spring, summer, autumn, winter. Each sets the sun path (day of year), snowline, temperature offset, ground and tree tint. In winter, lowland snow lies on the ground when it is cold enough, and grass becomes snow for the physics.
+- Free-flight menu: season selector and weather fine-tuning sliders (wind direction and speed, gusts, turbulence, cloud cover, cloud base, rain, snow, fog, thunderstorm, temperature).
+- Landmarks: fly within 700 m and 600 m above one to discover it. The discovery is stored on the device and announced with a chime.
+- Fixed: the chase camera reused a scratch vector for its look-at target, so it looked away from the aircraft. The external chase view now shows the aircraft again.
+- Tests: 5 new world tests (network generated; cloud field coverage and seamless wrap; aircraft rests on the carrier deck; flying into the tallest tower wrecks the aircraft without passing through; obstacle normals for pylons and wires). The e2e run adds weather sliders, the carrier deck, a thunderstorm and a winter night over the city: 19/19 checks pass.
+
 ## Next
-- Phase 4: clouds and precipitation visuals, lightning, seasons, city lights, roads, traffic, trains, ships, turbines, power lines, landmarks, carrier.
 - Phase 5: remaining 6 aircraft, hangar and paint shop, NAV/APP/autoland, VOR/ILS/GPS/map/radar, failures.
 - Phase 6: flight school, challenges, career, AI traffic, ATC, logbook, achievements.
 - Phase 7: polish, performance, 30-minute memory test.

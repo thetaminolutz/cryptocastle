@@ -40,7 +40,12 @@ const EN = {
   scHardLanding: 'Hard landing', scBelly: 'Belly landing', scWingStrike: 'Wingtip strike', scNoseDive: 'Nose dive', scCartwheel: 'Cartwheel',
   scDitching: 'Ditching on water', scBreakup: 'Overspeed breakup', scCfit: 'Into a mountain',
   sfAsphalt: 'Runway (asphalt)', sfGrass: 'Grass field', sfWater: 'Lake', sfSnow: 'Snow', sfMountain: 'Mountain slope',
-  crashLabHint: 'Watch how the aircraft breaks apart. Afterwards open the replay in slow motion and read the accident report.'
+  crashLabHint: 'Watch how the aircraft breaks apart. Afterwards open the replay in slow motion and read the accident report.',
+  landmarkFound: 'Landmark discovered', lm_stoneCircle: 'The Stone Circle', lm_pyramid: 'The Desert Pyramid', lm_rockArch: 'Red Rock Arch', lm_geoglyph: 'The Great Bird geoglyph',
+  lm_wreck: 'The sunken steamer', lm_radarDome: 'The abandoned radar dome', landmarks: 'Hidden landmarks',
+  season: 'Season', spring: 'Spring', summer: 'Summer', autumn: 'Autumn', winter: 'Winter', wxDetails: 'Fine-tune weather',
+  windDir: 'Wind direction', windSpeed: 'Wind speed', gusts: 'Gusts', turbulence: 'Turbulence', clouds: 'Cloud cover', cloudBase: 'Cloud base',
+  rain: 'Rain', snow: 'Snow', fog: 'Fog', storm: 'Thunderstorm', temperature: 'Temperature', carrierNote: 'Aircraft carrier (fixed-wing deck)'
 };
 type Dict = typeof EN;
 const DE: Dict = {
@@ -82,7 +87,12 @@ const DE: Dict = {
   scHardLanding: 'Harte Landung', scBelly: 'Bauchlandung', scWingStrike: 'Flügelspitze am Boden', scNoseDive: 'Sturzflug', scCartwheel: 'Überschlag',
   scDitching: 'Notwasserung', scBreakup: 'Zerbrechen bei Übergeschwindigkeit', scCfit: 'In einen Berg',
   sfAsphalt: 'Piste (Asphalt)', sfGrass: 'Wiese', sfWater: 'See', sfSnow: 'Schnee', sfMountain: 'Berghang',
-  crashLabHint: 'Sieh zu, wie das Flugzeug zerbricht. Danach die Wiederholung in Zeitlupe ansehen und den Unfallbericht lesen.'
+  crashLabHint: 'Sieh zu, wie das Flugzeug zerbricht. Danach die Wiederholung in Zeitlupe ansehen und den Unfallbericht lesen.',
+  landmarkFound: 'Sehenswürdigkeit entdeckt', lm_stoneCircle: 'Der Steinkreis', lm_pyramid: 'Die Wüstenpyramide', lm_rockArch: 'Der rote Felsbogen', lm_geoglyph: 'Das große Vogel-Scharrbild',
+  lm_wreck: 'Der versunkene Dampfer', lm_radarDome: 'Die verlassene Radarkuppel', landmarks: 'Versteckte Sehenswürdigkeiten',
+  season: 'Jahreszeit', spring: 'Frühling', summer: 'Sommer', autumn: 'Herbst', winter: 'Winter', wxDetails: 'Wetter fein einstellen',
+  windDir: 'Windrichtung', windSpeed: 'Windgeschwindigkeit', gusts: 'Böen', turbulence: 'Turbulenz', clouds: 'Bewölkung', cloudBase: 'Wolkenuntergrenze',
+  rain: 'Regen', snow: 'Schnee', fog: 'Nebel', storm: 'Gewitter', temperature: 'Temperatur', carrierNote: 'Flugzeugträger'
 };
 
 let current: Dict = EN;

@@ -320,6 +320,15 @@ export class AirportView {
     this.built.delete(id);
   }
 
+  /** Wet runways get darker and shinier (reflections); snow-covered ones lighter. */
+  setWet(wet: number, snow: number): void {
+    const m = this.surfMat;
+    m.roughness = 0.85 - 0.6 * wet;
+    m.metalness = 0.15 * wet;
+    m.color.setRGB(1, 1, 1).multiplyScalar(1 - 0.35 * wet).lerp(new THREE.Color(1.9, 1.95, 2.05), snow * 0.35);
+    this.markMat.color.setScalar(1 - 0.25 * wet - 0.4 * snow);
+  }
+
   dispose(): void {
     for (const id of [...this.built.keys()]) this.drop(id);
     this.surfMat.dispose(); this.markMat.dispose(); this.buildingMat.dispose(); this.glassMat.dispose(); this.lightMat.dispose(); this.sockMat.dispose();

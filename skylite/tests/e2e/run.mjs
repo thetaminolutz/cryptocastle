@@ -153,6 +153,32 @@ try {
   check('rewind restores the aircraft', await page.evaluate(() => window.skylite.flight.sim.parts.every((p) => p.attached)));
   await page.evaluate(() => window.skylite.flight.exit());
   await page.waitForSelector('.menu .tile', { timeout: 10000 });
+
+  // ---- phase 4: weather sliders, carrier deck, thunderstorm, winter night over the city
+  await page.click('[data-a="free"]');
+  await page.click('.wxd summary');
+  await page.locator('[data-wx="clouds"]').fill('0.9');
+  check('weather sliders change the config', (await page.textContent('[data-wv="clouds"]')).includes('90'));
+  await page.click('[data-a="back"]');
+  await page.evaluate(() => window.skylite.start({ aircraft: 'trainer', airport: 'SKCV', runway: 0, end: 0, start: 'runway', weather: 'clear', hours: 10, fuel: 0.8 }));
+  await page.waitForFunction(() => window.skylite.flight?.ready, null, { timeout: 60000 });
+  await sleep(2500);
+  const deck = await page.evaluate(() => ({ y: window.skylite.flight.sim.pos.y, g: window.skylite.flight.sim.tel.onGround }));
+  check('carrier: aircraft rests on the deck', deck.g && deck.y > 18 && deck.y < 21, `y=${deck.y.toFixed(2)}`);
+  await page.screenshot({ path: path.join(out, '11-carrier.png') });
+  await page.evaluate(() => window.skylite.start({ aircraft: 'trainer', airport: 'SKLI', runway: 0, end: 0, start: 'runway', weather: 'storm', hours: 14, fuel: 0.8 }));
+  await page.waitForFunction(() => window.skylite.flight?.ready, null, { timeout: 60000 });
+  await sleep(2500);
+  check('storm: rain and cloud deck visible', await page.evaluate(() => { const w = window.skylite.flight.wfx; return w.deckLow.visible && w.rain.visible; }));
+  await page.screenshot({ path: path.join(out, '12-storm.png') });
+  await page.evaluate(() => window.skylite.start({ aircraft: 'trainer', airport: 'SKLI', runway: 0, end: 0, start: 'air', weather: 'clear', hours: 22.5, fuel: 0.8, season: 'winter' }));
+  await page.waitForFunction(() => window.skylite.flight?.ready, null, { timeout: 60000 });
+  await page.evaluate(() => { const f = window.skylite.flight; f.sim.placeInAir(-31000, 450, 31500, 4.71, 55); f.sim.controls.throttle = 0.7; f.syncPose(); });
+  await sleep(3000);
+  check('night: town lights and buildings shown', await page.evaluate(() => { const d = window.skylite.flight.detail; return d.glowPoints.visible && d.towns.some((t) => t.mesh && t.mesh.visible); }));
+  await page.screenshot({ path: path.join(out, '13-night-city.png') });
+  await page.evaluate(() => window.skylite.flight.exit());
+  await page.waitForSelector('.menu .tile', { timeout: 10000 });
 } catch (e) {
   check('run completed', false, String(e));
   await page.screenshot({ path: path.join(out, 'failure.png') }).catch(() => {});

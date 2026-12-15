@@ -32,9 +32,7 @@ let flight: FlightSession | null = null;
 const pv = presetValues(settings.preset, settings.batterySaver);
 const rs = new RenderSystem(canvas, pv.antialias);
 rs.apply(pv, settings.dynamicResolution);
-(window as unknown as { skylite: unknown }).skylite = { get flight() { return flight; }, settings, offline, rs };
-
-const menu = new Menu(ui, settings, offline, {
+const host = {
   startFlight(cfg: FlightConfig, resume?: SavedFlight) {
     menu.hide();
     canvas.style.visibility = 'visible';
@@ -59,7 +57,10 @@ const menu = new Menu(ui, settings, offline, {
       flight.hud.resize();
     }
   }
-});
+};
+const menu = new Menu(ui, settings, offline, host);
+// debug / test handle
+(window as unknown as { skylite: unknown }).skylite = { get flight() { return flight; }, settings, offline, rs, start: (cfg: FlightConfig) => host.startFlight(cfg) };
 
 canvas.style.visibility = 'hidden';
 offline.init().then((reload) => {

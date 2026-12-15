@@ -1,6 +1,7 @@
 // Physics-facing environment: ground height/normal/material, water, runways, weather.
 import { Vector3 } from 'three';
-import type { Environment, GroundInfo, Surface } from '../physics/aircraft';
+import type { Environment, GroundInfo, ObstacleContact, Surface } from '../physics/aircraft';
+import { CARRIER, obstacleAt, onCarrierDeck } from './features';
 import { apronAt, meshHeight, naturalSurface, runwayAt, waterLevel } from './terrain';
 import { Weather } from './weather';
 
@@ -13,7 +14,20 @@ export class WorldEnvironment implements Environment {
   standingWater = 0;
   snowCover = 0;
   /** extra dynamic surfaces (carrier deck etc.) */
-  dynamicGround: ((x: number, z: number, out: GroundInfo) => boolean)[] = [];
+  dynamicGround: ((x: number, z: number, out: GroundInfo) => boolean)[] = [
+    // the aircraft carrier's flight deck
+    (x, z, out) => {
+      if (!onCarrierDeck(x, z)) return false;
+      out.h = CARRIER.deck; out.nx = 0; out.ny = 1; out.nz = 0; out.surface = 'deck'; out.wet = this.wet; out.water = 0;
+      return true;
+    }
+  ];
+  /** collide with buildings, towers, wires and hulls */
+  obstacles = true;
+
+  obstacle(x: number, y: number, z: number, out: ObstacleContact): ObstacleContact | null {
+    return this.obstacles ? obstacleAt(x, y, z, out) : null;
+  }
 
   get isaDev(): number { return this.weather.isaDev; }
 

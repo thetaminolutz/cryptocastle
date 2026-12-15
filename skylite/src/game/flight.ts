@@ -10,7 +10,10 @@ import { Autopilot } from '../physics/autopilot';
 import { trimSim } from '../physics/trim';
 import { AIRCRAFT } from '../aircraft';
 import { WorldEnvironment } from '../world/world';
-import { WEATHER_PRESETS } from '../world/weather';
+import { WEATHER_PRESETS, type WeatherParams } from '../world/weather';
+import { LANDMARKS, ensureTownsNear } from '../world/features';
+import { WorldDetail } from '../render/worldDetail';
+import { WeatherFx } from '../render/weatherFx';
 import { TerrainLOD } from '../world/terrainLOD';
 import { AIRPORT_GEO, LAKES, meshHeight, waterLevel } from '../world/terrain';
 import { AIRPORTS, type Airport, runwayNames } from '../world/airports';
@@ -30,6 +33,19 @@ import * as store from '../core/storage';
 import { CrashController, crashLabSpawn, type CrashLabConfig } from './crash';
 
 export type StartKind = 'runway' | 'air' | 'final' | 'apron';
+export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
+
+export const SEASONS: Record<Season, { day: number; snowline: number; temp: number; tint: [number, number, number]; trees: [number, number, number] }> = {
+  spring: { day: 110, snowline: 1500, temp: -5, tint: [0.96, 1.05, 0.94], trees: [0.95, 1.08, 0.95] },
+  summer: { day: 185, snowline: 2600, temp: 0, tint: [1, 1, 1], trees: [1, 1, 1] },
+  autumn: { day: 290, snowline: 1900, temp: -6, tint: [1.1, 0.96, 0.8], trees: [1.3, 0.9, 0.55] },
+  winter: { day: 20, snowline: 300, temp: -16, tint: [0.97, 0.98, 1.02], trees: [0.8, 0.86, 0.9] }
+};
+
+/** Landmarks found so far (stored on the device). */
+export function foundLandmarks(): string[] {
+  try { return JSON.parse(localStorage.getItem('skylite.landmarks') ?? '[]') as string[]; } catch { return []; }
+}
 
 export interface FlightConfig {
   aircraft: string;
@@ -42,6 +58,9 @@ export interface FlightConfig {
   fuel: number;        // 0..1 of capacity
   livery?: Livery;
   crashLab?: CrashLabConfig;
+  season?: Season;
+  /** fine-tuned weather on top of the preset */
+  wx?: Partial<WeatherParams>;
 }
 
 export interface SavedFlight { cfg: FlightConfig; snap: SimSnapshot; hours: number; savedAt: number; weatherTime: number }
@@ -50,7 +69,7 @@ export const DT = 1 / 120;
 const KT = 0.514444;
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
 
-const _v = new THREE.Vector3(), _v2 = new THREE.Vector3();
+const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _c = new THREE.Color();
 
 export class FlightSession {
   cfg: FlightConfig;
@@ -90,6 +109,9 @@ export class FlightSession {
   private last = 0;
   private lastRender = 0;
   time = 0;
+  detail: WorldDetail;
+  wfx: WeatherFx;
+  private landmarkTimer = 0;
   private sea: THREE.Mesh;
   private lakes: THREE.Group;
   private waterMat: THREE.MeshStandardMaterial;
@@ -120,7 +142,14 @@ export class FlightSession {
   constructor(cfg: FlightConfig, public rs: RenderSystem, public settings: Settings, public audio: AudioEngine, uiRoot: HTMLElement, resume?: SavedFlight) {
     this.cfg = cfg;
     this.def = AIRCRAFT[cfg.aircraft] ?? Object.values(AIRCRAFT)[0];
-    this.env.weather.set(WEATHER_PRESETS[cfg.weather] ?? WEATHER_PRESETS.clear, true);
+    const season = SEASONS[cfg.season ?? 'summer'];
+    const wp: WeatherParams = { ...(WEATHER_PRESETS[cfg.weather] ?? WEATHER_PRESETS.clear), ...(cfg.wx ?? {}) };
+    if (!cfg.wx || cfg.wx.tempC === undefined) wp.tempC += season.temp;
+    this.env.weather.set(wp, true);
+    // winter: lowland snow on the ground when it is cold enough; wet paved surfaces in rain
+    if (cfg.season === 'winter' && wp.tempC < 2) this.env.snowCover = 1;
+    this.env.wet = Math.max(wp.rain, wp.snow * 0.6);
+    this.env.standingWater = Math.max(0, wp.rain - 0.6) * 2;
     this.sim = new AircraftSim(this.def, this.env);
     this.assists.level = settings.assist;
     const pv = presetValues(settings.preset, settings.batterySaver);
@@ -130,11 +159,23 @@ export class FlightSession {
     this.terrain = new TerrainLOD(Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 2)));
     this.terrain.treeDensityScale = pv.trees;
     this.terrain.maxLevelOffset = pv.terrainCoarse;
+    this.terrain.snowline = this.env.snowCover > 0.5 ? -100 : season.snowline;
+    this.terrain.uniforms.uTint.value.setRGB(...season.tint);
+    this.terrain.treeMaterial.color.setRGB(...season.trees);
     this.worldRoot.add(this.terrain.group);
     this.airports = new AirportView(this.terrain.uniforms.uDetail.value);
     this.worldRoot.add(this.airports.group);
     this.sky = new SkySystem(rs.renderer, this.scene);
     this.sky.hours = cfg.hours;
+    this.sky.dayOfYear = season.day;
+    this.detail = new WorldDetail();
+    this.detail.quality = pv.trees;
+    this.worldRoot.add(this.detail.group);
+    this.wfx = new WeatherFx();
+    this.wfx.quality = pv.trees;
+    this.wfx.onThunder = (d) => this.audio.thunder(d);
+    this.scene.add(this.wfx.group);
+    this.worldRoot.add(this.wfx.worldGroup);
     this.sky.sun.castShadow = pv.shadows;
     this.sky.sun.shadow.mapSize.set(pv.shadowSize, pv.shadowSize);
     // water: an ocean plane following the camera plus one disc per lake
@@ -641,6 +682,25 @@ export class FlightSession {
     this.terrain.update(cw);
     const windFrom = (w.p.windDir * Math.PI) / 180;
     this.airports.update(cw, windFrom, w.p.windSpeed * KT, night, this.time);
+    this.airports.setWet(this.env.wet, this.env.snowCover);
+    const fdt = this.paused ? 0 : dtReal * this.slowmo;
+    this.detail.update(fdt, cw, Math.max(night, w.p.clouds > 0.8 ? 0.35 * w.p.clouds : 0), windFrom, w.p.windSpeed, this.time);
+    this.wfx.update(fdt, this.time, cw, this.cams.camera.position, sim.vel, w, this.sky.state.sunDir, this.sky.state.daylight, night);
+    this.wfx.shadowUniform(this.terrain.uniforms.uCloud.value, w, this.sky.state.sunDir, this.sky.state.daylight);
+    if (w.p.clouds > 0.72 && cw.y < w.p.cloudBase) {
+      // under an overcast deck the horizon haze is grey and dark, not sky-bright
+      this.sky.fog.color.multiplyScalar(1 - 0.5 * w.p.storm - 0.3 * (w.p.clouds - 0.72) / 0.28);
+    }
+    if (this.wfx.inCloud > 0.02) {
+      // inside cloud: visibility drops to tens of metres
+      const f = this.sky.fog;
+      f.far = THREE.MathUtils.lerp(f.far, 90, this.wfx.inCloud);
+      f.near = Math.min(f.near, 2);
+      f.color.lerp(_c.setRGB(0.75, 0.77, 0.8).multiplyScalar(0.1 + 0.9 * this.sky.state.daylight), this.wfx.inCloud);
+    }
+    if (this.wfx.flash > 0) this.sky.hemi.intensity += this.wfx.flash * 2.5;
+    this.landmarkTimer -= dtReal;
+    if (this.landmarkTimer <= 0 && this.ready && !this.crash.replay) { this.landmarkTimer = 0.5; this.checkLandmarks(); }
     this.sea.position.set(this.cams.camera.position.x, -this.origin.y, this.cams.camera.position.z);
     this.waterMat.envMap = this.sky.envMap;
 
@@ -701,6 +761,21 @@ export class FlightSession {
     if (this.saveTimer <= 0) { this.saveTimer = 30; this.autosave(); }
   }
 
+  private checkLandmarks(): void {
+    const p = this.sim.pos;
+    ensureTownsNear(p.x, p.z, 4000);
+    for (const lm of LANDMARKS) {
+      const d = Math.hypot(p.x - lm.x, p.z - lm.z);
+      if (d > 700 || p.y - lm.y > 600) continue;
+      const found = foundLandmarks();
+      if (found.includes(lm.id)) continue;
+      found.push(lm.id);
+      try { localStorage.setItem('skylite.landmarks', JSON.stringify(found)); } catch { /* ignore */ }
+      this.hud.flash(`★ ${t('landmarkFound')}: ${t(('lm_' + lm.id) as Parameters<typeof t>[0])} (${found.length}/${LANDMARKS.length})`, 6);
+      this.audio.beep(880, 0.15); setTimeout(() => this.audio.beep(1320, 0.25), 160);
+    }
+  }
+
   private computeWarnings(dt: number): Warning[] {
     const sim = this.sim, tel = sim.tel, c = sim.controls, def = this.def;
     const out: Warning[] = [];
@@ -756,6 +831,8 @@ export class FlightSession {
     this.crash.dispose();
     this.terrain.dispose_all();
     this.airports.dispose();
+    this.detail.dispose();
+    this.wfx.dispose();
     this.model.dispose();
     this.cockpit.dispose();
     this.sky.dispose();
