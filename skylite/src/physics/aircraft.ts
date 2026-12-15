@@ -74,6 +74,8 @@ export interface Controls {
   parkingBrake: boolean;
   gearDown: boolean;
   trim: number;      // -1..1 elevator trim
+  scoop?: boolean;   // water-bomber probes down
+  drop?: boolean;    // water-bomber doors open
   mixture: number;
   propLever: number;
   tailhook: boolean;
@@ -268,6 +270,8 @@ export class AircraftSim {
   controls: Controls = defaultControls();
   flap = 0;
   gearPos = 1;
+  /** injected system failures (failures menu / random failures) */
+  sysFail = { gearJam: false, flapJam: false, trimRunaway: false, fuelLeak: false };
   spoiler = 0;
   surfaceDefl: number[] = [];
   fuel: number[];
@@ -464,15 +468,17 @@ export class AircraftSim {
     const tas = airVelBody.length();
     const mach = tas / atmo.a;
 
-    // ---- actuators
+    // ---- actuators (a jammed system holds its position)
+    const sf = this.sysFail;
     const flapTarget = d.flapDetents[clamp(Math.round(c.flapLever), 0, d.flapDetents.length - 1)] ?? 0;
-    this.flap += clamp(flapTarget - this.flap, -d.flapRate * dt, d.flapRate * dt);
+    if (!sf.flapJam) this.flap += clamp(flapTarget - this.flap, -d.flapRate * dt, d.flapRate * dt);
+    if (sf.trimRunaway) c.trim = clamp(c.trim + dt * 0.04, -1, 1);
     const hasRetract = d.gear.some((g) => g.retract);
     if (hasRetract) {
       const rate = dt / (d.gearRetractTime ?? 6);
       const onGround = this.gear.some((g) => g.onGround && g.load > 100);
       const target = c.gearDown || onGround ? 1 : 0;
-      this.gearPos += clamp(target - this.gearPos, -rate, rate);
+      if (!sf.gearJam) this.gearPos += clamp(target - this.gearPos, -rate, rate);
     } else this.gearPos = 1;
     this.spoiler += clamp(c.spoiler - this.spoiler, -dt * 2, dt * 2);
     // structural failure of a control surface's actuator → surface floats at 0
@@ -687,6 +693,9 @@ export class AircraftSim {
     const nw = qq.w - (qq.x * ox + qq.y * oy + qq.z * oz);
     qq.set(nx, ny, nz, nw).normalize();
 
+    // ---- water bomber: scoop on the step, drop through the doors
+    if (d.scooper) this.updateScooper(dt, tas);
+
     // ---- fuel burn & icing
     this.burnFuel(fuelFlowTotal, dt);
     const iceRate = this.env.icing(this.pos.x, this.pos.y, this.pos.z);
@@ -716,6 +725,7 @@ export class AircraftSim {
       const part = this.partIndex.get(this.def.tanks[i].part);
       if (!part || !part.attached) { this.fuel[i] = 0; continue; }
       if (part.damage > 0.4) this.fuel[i] = Math.max(0, this.fuel[i] - dt * part.damage * 0.8);
+      if (this.sysFail.fuelLeak && i === 0) this.fuel[i] = Math.max(0, this.fuel[i] - dt * Math.max(0.05, this.def.tanks[i].capacity / 2400));
     }
     for (let iter = 0; iter < 2 && need > 1e-9; iter++) {
       const live = this.fuel.map((f, i) => (f > 0 && this.isAttached(this.def.tanks[i].part) ? i : -1)).filter((i) => i >= 0);
@@ -980,6 +990,31 @@ export class AircraftSim {
     }
     this.waterContact = inWater;
     void qInv;
+  }
+
+  /** kg/s currently scooped (+) or dropped (−), for effects and sound */
+  waterFlow = 0;
+  private updateScooper(dt: number, tas: number): void {
+    const d = this.def, c = this.controls;
+    const i = d.stations.findIndex((s) => s.id === 'water');
+    if (i < 0) return;
+    const cap = Math.min(d.scooper!.capacity, d.stations[i].max);
+    this.waterFlow = 0;
+    if (c.scoop && this.waterContact > 0 && tas > 28 && this.payload[i] < cap) {
+      // two probes fill ~6 t in about 12 s at 70–80 kt; the probes add drag
+      const rate = 520 * Math.min(1, (tas - 28) / 10);
+      const dm = Math.min(cap - this.payload[i], rate * dt);
+      this.payload[i] += dm; this.waterFlow = dm / dt;
+      const drag = rate * tas; // momentum taken from the water
+      _t1.copy(this.vel).normalize().multiplyScalar(-drag * dt / this.mass);
+      this.vel.add(_t1);
+      this.massDirty = true;
+    }
+    if (c.drop && this.payload[i] > 0) {
+      const dm = Math.min(this.payload[i], 2200 * dt);
+      this.payload[i] -= dm; this.waterFlow = -dm / dt;
+      this.massDirty = true;
+    }
   }
 
   /** Apply a world-frame force at a world point: accumulates world force and body moment. */

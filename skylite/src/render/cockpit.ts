@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import type { AircraftSim } from '../physics/aircraft';
 import { drawAnalogPanel, type InstrumentFailures } from '../ui/instruments';
-import { drawGlassPanel } from '../ui/glass';
+import { drawGlassPanel, type NavLike } from '../ui/glass';
 
 export class Cockpit {
   group = new THREE.Group();
@@ -105,7 +105,7 @@ export class Cockpit {
     this.group.visible = false;
   }
 
-  update(dt: number, fail: InstrumentFailures, extra: { qnh: number; hdgBug: number; apOn: boolean; apMode: string; com: string; nav: string; rain: number; night: number; speed: number; apTargets?: Record<string, number> }): void {
+  update(dt: number, fail: InstrumentFailures, extra: { qnh: number; hdgBug: number; apOn: boolean; apMode: string; com: string; nav: string; rain: number; night: number; speed: number; apTargets?: Record<string, number>; navOut?: NavLike; radar?: (x: number, z: number) => number }): void {
     const sim = this.sim;
     const c = sim.controls;
     // controls move
@@ -119,7 +119,7 @@ export class Cockpit {
     this.timer -= dt;
     if (this.timer <= 0 && this.group.visible) {
       this.timer = 0.05;
-      if (sim.def.cockpit === 'glass') drawGlassPanel(this.ctx, sim, fail, { apOn: extra.apOn, apMode: extra.apMode, apTargets: extra.apTargets });
+      if (sim.def.cockpit === 'glass') drawGlassPanel(this.ctx, sim, fail, { apOn: extra.apOn, apMode: extra.apMode, apTargets: extra.apTargets, nav: extra.navOut, radar: extra.radar });
       else drawAnalogPanel(this.ctx, sim, fail, { ...extra, switches: this.switches });
       // panel brightness at night (backlighting)
       this.texture.needsUpdate = true;

@@ -25,6 +25,7 @@ export class EngineState {
   fuelFlow = 0;     // kg/s
   thrust = 0;       // N (along axis, positive forward)
   shaftPower = 0;   // W delivered to prop
+  afterburning = false;
   shaftTorque = 0;  // N·m on the prop shaft
   qAero = 0;        // aerodynamic torque resisting the prop (N·m)
   beta = 0;         // blade angle at 0.75 R
@@ -202,6 +203,7 @@ export class EngineState {
     if (!this.running && canRun && this.starter && this.n1 > 0.15) this.running = true;
     const thr = clamp(this.throttle, 0, 1);
     const ab = !!d.afterburner && thr > 0.97 && this.running;
+    this.afterburning = ab && this.n1 > 0.9;
     const dry = Math.min(thr / 0.97, 1);
     let target: number;
     if (this.running) target = idle + (1.02 - idle) * dry;

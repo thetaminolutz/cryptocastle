@@ -116,6 +116,7 @@ export interface VisualDef {
   parts: { to: number; part: string }[];
   windshield?: [number, number, number];          // z0, z1, min sin(θ)
   sideWindows?: [number, number, number, number];  // z0, z1, min sinθ, max sinθ
+  nozzleRadius?: number;
   cabinWindows?: { z0: number; z1: number; pitch: number; size: number; s: number }; // airliner rows
   stripe?: [number, number];                       // sinθ band for the cheat line
   fairings?: boolean;                              // wheel pants

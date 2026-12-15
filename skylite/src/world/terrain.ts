@@ -337,3 +337,31 @@ export function meshHeight(x: number, z: number, n?: [number, number, number]): 
   }
   return h;
 }
+
+/**
+ * Nearest open water to (x, z): a point with at least `clear` metres of water around it
+ * along `heading` (for a take-off run). Returns null if none within `maxR`.
+ */
+export function findWaterSpot(x: number, z: number, maxR = 30000, clear = 900): { x: number; z: number; heading: number } | null {
+  const wet = (px: number, pz: number) => terrainHeight(px, pz) < waterLevel(px, pz) - 1.5;
+  for (let r = 300; r <= maxR; r += 300) {
+    const n = Math.max(8, Math.round((2 * Math.PI * r) / 300));
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      const px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+      if (!wet(px, pz)) continue;
+      // best heading with a clear run (and a margin around the boat)
+      for (let k = 0; k < 12; k++) {
+        const h = (k / 12) * Math.PI * 2;
+        const dx = Math.sin(h), dz = -Math.cos(h);
+        let ok = true;
+        for (let s = -150; s <= clear && ok; s += 75) {
+          if (!wet(px + dx * s, pz + dz * s)) ok = false;
+          else if (!wet(px + dx * s + dz * 60, pz + dz * s - dx * 60) || !wet(px + dx * s - dz * 60, pz + dz * s + dx * 60)) ok = false;
+        }
+        if (ok) return { x: px, z: pz, heading: h };
+      }
+    }
+  }
+  return null;
+}

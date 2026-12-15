@@ -44,7 +44,7 @@ export class Hud {
     return this.settings.units === 'metric' ? [m.toFixed(0), 'm'] : [(m / 0.3048).toFixed(0), 'ft'];
   }
 
-  draw(dt: number, sim: AircraftSim, inside: boolean, info: { ap: string; replay: boolean; paused: boolean; score?: string }): void {
+  draw(dt: number, sim: AircraftSim, inside: boolean, info: { ap: string; replay: boolean; paused: boolean; score?: string; nav?: { valid: boolean; ident: string; cdi: number; gsValid: boolean; gs: number; dme: number; kind: string } }): void {
     this.acc += dt;
     this.messageTimer -= dt;
     if (this.acc < 1 / 30) return;
@@ -155,6 +155,24 @@ export class Hud {
     g.globalAlpha = 1;
     g.beginPath(); g.moveTo(cx - 24, cy); g.lineTo(cx - 8, cy); g.moveTo(cx + 8, cy); g.lineTo(cx + 24, cy); g.moveTo(cx, cy - 8); g.lineTo(cx, cy - 16); g.stroke();
     g.beginPath(); g.arc(cx, cy, 7, 0, Math.PI * 2); g.stroke();
+    // nav needles (when a station or GPS course is active)
+    const nv = info.nav;
+    if (nv && nv.valid) {
+      const by = cy + tapeH / 2 + 30, bw = 200;
+      g.strokeStyle = green; g.globalAlpha = 0.8;
+      for (let i = -2; i <= 2; i++) { g.beginPath(); g.arc(cx + i * bw / 4, by, 3, 0, Math.PI * 2); g.stroke(); }
+      g.globalAlpha = 1;
+      g.fillStyle = '#e04cff';
+      g.fillRect(cx + nv.cdi * bw / 2 - 3, by - 12, 6, 24);
+      g.fillStyle = green; g.font = font(13); g.textAlign = 'center';
+      g.fillText(`${nv.kind} ${nv.ident}  ${(nv.dme / 1852).toFixed(1)} NM`, cx, by + 26);
+      if (nv.gsValid) {
+        const gx = ax + 118, gh = 150;
+        for (let i = -2; i <= 2; i++) { g.beginPath(); g.arc(gx, cy + i * gh / 4, 3, 0, Math.PI * 2); g.stroke(); }
+        g.fillStyle = '#e04cff';
+        g.beginPath(); const yy = cy - nv.gs * gh / 2; g.moveTo(gx - 8, yy); g.lineTo(gx, yy - 7); g.lineTo(gx + 8, yy); g.lineTo(gx, yy + 7); g.closePath(); g.fill();
+      }
+    }
     // left status block
     const lx = 16 + this.safeLeft(), ly = H * 0.14;
     g.font = font(15); g.textAlign = 'left'; g.fillStyle = green;

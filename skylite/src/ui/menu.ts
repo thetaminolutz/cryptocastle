@@ -8,6 +8,7 @@ import type { FlightConfig, SavedFlight, Season, StartKind } from '../game/fligh
 import { WEATHER_PRESETS, type WeatherParams } from '../world/weather';
 import { CRASH_PRESETS, type CrashLabConfig, type CrashScenario, type CrashSurface } from '../game/crash';
 import * as store from '../core/storage';
+import { Hangar } from './hangar';
 
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
@@ -51,7 +52,7 @@ export class Menu {
         <div class="mcol">
           ${resume ? `<button class="tile primary" data-a="resume"><span>${t('resume')}</span><small>${esc(AIRCRAFT_LIST.find((a) => a.id === resume.cfg.aircraft)?.name ?? '')} · ${new Date(resume.savedAt).toLocaleString()}</small></button>` : ''}
           <button class="tile ${resume ? '' : 'primary'}" data-a="free"><span>${t('freeFlight')}</span><small>${AIRCRAFT_LIST.length} ${t('aircraft')} · ${AIRPORTS.filter((a) => !a.carrier).length} ${t('airport')}</small></button>
-          ${soon('flightSchool')}${soon('challenges')}${soon('career')}<button class="tile" data-a="crashlab"><span>${t('crashLab')}</span><small>${t('scHardLanding')} · ${t('scCartwheel')} · ${t('scDitching')} …</small></button>${soon('daily')}${soon('hangar')}${soon('logbook')}
+          ${soon('flightSchool')}${soon('challenges')}${soon('career')}<button class="tile" data-a="crashlab"><span>${t('crashLab')}</span><small>${t('scHardLanding')} · ${t('scCartwheel')} · ${t('scDitching')} …</small></button>${soon('daily')}<button class="tile" data-a="hangar"><span>${t('hangar')}</span><small>${t('hangarSub')}</small></button>${soon('logbook')}
           <button class="tile" data-a="settings"><span>${t('settings')}</span></button>
         </div>
         <div class="mcol"><div class="card offline" id="offcard"></div></div>
@@ -60,6 +61,7 @@ export class Menu {
     this.root.querySelector('[data-a="free"]')!.addEventListener('click', () => this.freeFlight());
     this.root.querySelector('[data-a="settings"]')!.addEventListener('click', () => this.settingsScreen());
     this.root.querySelector('[data-a="crashlab"]')!.addEventListener('click', () => this.crashLab());
+    this.root.querySelector('[data-a="hangar"]')!.addEventListener('click', () => this.hangar());
     this.root.querySelector('[data-a="resume"]')?.addEventListener('click', () => { if (resume) this.host.startFlight(resume.cfg, resume); });
     for (const b of this.root.querySelectorAll('[data-soon]')) b.addEventListener('click', () => { b.classList.add('shake'); setTimeout(() => b.classList.remove('shake'), 400); });
     const card = this.root.querySelector<HTMLDivElement>('#offcard')!;
@@ -94,6 +96,15 @@ export class Menu {
     card.querySelector('[data-a="restart"]')?.addEventListener('click', () => location.reload());
   }
 
+  // ------------------------------------------------------------ hangar
+  hangar(): void {
+    this.screen('');
+    new Hangar(this.root, this.lastCfg.aircraft, (id) => {
+      this.lastCfg = { ...this.lastCfg, aircraft: id };
+      this.freeFlight();
+    }, () => this.main());
+  }
+
   // ------------------------------------------------------------ free flight
   freeFlight(): void {
     const c = { ...this.lastCfg };
@@ -102,7 +113,7 @@ export class Menu {
     const weathers: [string, TKey][] = [['clear', 'wClear'], ['scattered', 'wScattered'], ['overcast', 'wOvercast'], ['rain', 'wRain'], ['storm', 'wStorm'], ['fog', 'wFog'], ['snow', 'wSnow'], ['crosswind', 'wCrosswind']];
     const times: [number, TKey][] = [[6.3, 'dawn'], [11, 'daytime'], [19.6, 'dusk'], [23, 'night']];
     const fuels: [number, TKey][] = [[1, 'fuelFull'], [0.5, 'fuelHalf'], [0.25, 'fuelQuarter']];
-    const starts: [StartKind, TKey][] = [['runway', 'startRunway'], ['apron', 'startApron'], ['final', 'startFinal'], ['air', 'startAir']];
+    const starts: [StartKind, TKey][] = [['runway', 'startRunway'], ['apron', 'startApron'], ['final', 'startFinal'], ['air', 'startAir'], ['water', 'startWater']];
     const seasons: Season[] = ['spring', 'summer', 'autumn', 'winter'];
     // weather fine-tuning sliders: [key, label, min, max, step, unit]
     const wxs: [keyof WeatherParams, TKey, number, number, number, string][] = [

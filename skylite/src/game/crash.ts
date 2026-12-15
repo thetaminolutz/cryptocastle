@@ -16,7 +16,7 @@ import type { FlightSession } from './flight';
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
 const KT = 0.514444;
 const _g: GroundInfo = { h: 0, nx: 0, ny: 1, nz: 0, surface: 'grass', wet: 0, water: 0 };
-const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion();
+const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _q = new THREE.Quaternion();
 
 export type CrashScenario = 'hardLanding' | 'belly' | 'wingStrike' | 'noseDive' | 'cartwheel' | 'ditching' | 'breakup' | 'cfit';
 export type CrashSurface = 'asphalt' | 'grass' | 'water' | 'snow' | 'mountain';
@@ -164,6 +164,21 @@ export class CrashController {
 
   private emitters(dt: number): void {
     const s = this.f.sim, fx = this.fx, tel = s.tel;
+    // water bomber: spray from the probes while scooping, a falling curtain while dropping
+    if (s.waterFlow > 0) {
+      const p = s.pointToWorld(_v2.set(0, -1.3, 0.5), _v3);
+      this.rate('splash', 90, dt, p.x, p.y + 0.3, p.z, s.vel.x * 0.5, 2.5, s.vel.z * 0.5);
+    } else if (s.waterFlow < 0) {
+      for (const dx of [-0.5, 0.5]) {
+        const p = s.pointToWorld(_v2.set(dx, -1.4, 0.3), _v3);
+        this.rate('splash', 120, dt, p.x, p.y, p.z, s.vel.x * 0.85, s.vel.y - 3, s.vel.z * 0.85);
+      }
+    }
+    // spray on the water at speed (floats and hulls)
+    if (tel.onWater && tel.gs > 8) {
+      const p = s.pointToWorld(_v2.set(0, -1.5, -1), _v3);
+      this.rate('splash', Math.min(60, tel.gs * 1.5), dt, p.x, p.y + 0.2, p.z, s.vel.x * 0.3, 1.5, s.vel.z * 0.3);
+    }
     // airframe scraping
     s.probes.forEach((pr, i) => {
       const key = 'p' + i;

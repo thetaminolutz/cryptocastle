@@ -179,6 +179,52 @@ try {
   await page.screenshot({ path: path.join(out, '13-night-city.png') });
   await page.evaluate(() => window.skylite.flight.exit());
   await page.waitForSelector('.menu .tile', { timeout: 10000 });
+
+  // ---- phase 5: hangar & paint shop, water ops, nav/autopilot, failures
+  await page.tap('[data-a="hangar"]');
+  await page.waitForSelector('.hangar canvas');
+  await page.tap('.hitem[data-id="airliner"]');
+  await sleep(1500);
+  await page.tap('[data-p="2"]'); // "Midnight" scheme
+  await page.fill('[data-t="registration"]', 'SL-TEST');
+  await sleep(800);
+  const liv = await page.evaluate(() => JSON.parse(localStorage.getItem('skylite.liveries') || '{}').airliner);
+  check('hangar: livery saved per aircraft', liv && liv.registration === 'SL-TEST' && liv.finish === 'metallic', JSON.stringify(liv));
+  await page.screenshot({ path: path.join(out, '14-hangar.png') });
+  await page.tap('[data-a="fly"]');
+  await page.waitForSelector('.ac.sel');
+  check('hangar: "fly this" selects the aircraft', (await page.$eval('.ac.sel', (e) => e.dataset.ac)) === 'airliner');
+  await page.evaluate(() => window.skylite.start({ aircraft: 'amphibian', airport: 'SKGI', runway: 0, end: 0, start: 'water', weather: 'clear', hours: 11, fuel: 0.5 }));
+  await page.waitForFunction(() => window.skylite.flight?.ready, null, { timeout: 60000 });
+  await sleep(3000);
+  const wat = await page.evaluate(() => { const s = window.skylite.flight.sim; return { w: !!s.tel.onWater, p: s.tel.pitch, broken: s.parts.filter((p) => !p.attached).length }; });
+  check('water start: amphibian floats', wat.w && wat.broken === 0, JSON.stringify(wat));
+  check('water bomber buttons shown', await page.isVisible('.btn.scoopbtn >> nth=0'));
+  await page.screenshot({ path: path.join(out, '15-water.png') });
+  await page.evaluate(() => window.skylite.start({ aircraft: 'airliner', airport: 'SKLI', runway: 0, end: 0, start: 'final', weather: 'clear', hours: 11, fuel: 0.4 }));
+  await page.waitForFunction(() => window.skylite.flight?.ready, null, { timeout: 60000 });
+  await sleep(1500);
+  await page.tap('.topbar button:has-text("▦")');
+  await page.waitForSelector('.overlay.tablet .tmap');
+  check('tablet map: ILS pre-tuned and receiving', await page.evaluate(() => { const o = window.skylite.flight.nav.out; return o.valid && o.kind === 'ILS'; }));
+  await page.screenshot({ path: path.join(out, '16-tablet-map.png') });
+  await page.tap('[data-tab="ap"]');
+  await page.tap('[data-ap="app"]');
+  await page.tap('[data-ap="spd"]');
+  await sleep(4000);
+  const apS = await page.evaluate(() => { const a = window.skylite.flight.ap; return { on: a.on, lat: a.lat, vert: a.vert, armed: a.appArmed }; });
+  check('autopilot: APP couples to the ILS', apS.on && apS.lat === 'LOC', JSON.stringify(apS));
+  await page.screenshot({ path: path.join(out, '17-autopilot.png') });
+  await page.tap('[data-tab="fail"]');
+  await page.check('[data-fail="engine1"]');
+  await sleep(500);
+  check('failures: engine 1 fails', await page.evaluate(() => { const e = window.skylite.flight.sim.engines[0]; return e.failed && !e.running; }));
+  await page.tap('[data-a="clearfail"]');
+  check('failures: repair all', await page.evaluate(() => !window.skylite.flight.sim.engines[0].failed));
+  await page.screenshot({ path: path.join(out, '18-failures.png') });
+  await page.tap('[data-a="close"]');
+  await page.evaluate(() => window.skylite.flight.exit());
+  await page.waitForSelector('.menu .tile', { timeout: 10000 });
 } catch (e) {
   check('run completed', false, String(e));
   await page.screenshot({ path: path.join(out, 'failure.png') }).catch(() => {});

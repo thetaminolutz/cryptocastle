@@ -65,11 +65,26 @@ Frames: world +X east, +Y up, +Z south. Body +X right, +Y up, +Z aft. SI units e
 - Fixed: the chase camera reused a scratch vector for its look-at target, so it looked away from the aircraft. The external chase view now shows the aircraft again.
 - Tests: 5 new world tests (network generated; cloud field coverage and seamless wrap; aircraft rests on the carrier deck; flying into the tallest tower wrecks the aircraft without passing through; obstacle normals for pylons and wires). The e2e run adds weather sliders, the carrier deck, a thunderstorm and a winter night over the city: 19/19 checks pass.
 
+## Phase 5 — DONE
+- Fleet of 10 (8 types plus 2 variants), all fictional: Kestrel 180 trainer, Albatros 20 glider, **Sparrowhawk S2** aerobatic (±10 g, symmetric wing), **Wapiti** STOL bush plane on wheels, **floats** (amphibious, wheels in the floats) and **skis**, **Tern 58** piston twin (counter-rotating feathering props, retractable gear), **Pelican 6** amphibian water bomber (twin turboprop, hull and tip floats, 6.1 t scoop tank, glass cockpit), **SL-320** narrow-body twinjet (swept supercritical wing, slats, spoilers, autoland), **Falchion F2** jet (afterburner, stabilator, flaperons, Mach 2, +9/−3 g).
+- Every aircraft is calibrated in the same physics, not scripted: takeoff, cruise, approach and stall were measured with `scratch/cal.ts`, and the published speeds now match what the simulation produces.
+- Physics changes: hydrodynamics for floats and hulls (buoyancy per volume, planing lift on the step, hump drag, keel side force, water impacts reported to the damage model); the tail downwash now uses the wing's own slipstream-blown dynamic pressure (a twin at full power no longer sits on its tail at walking speed); slipstream from wing-mounted engines is mixed out before the tail; the trimmer is gain-scheduled with dynamic pressure; jets report afterburner state.
+- Water operations: "On the water" start finds the nearest open water with a clear take-off run. Scoop (Q) on the step fills the tank in ~15 s with momentum drag; Drop (X) empties it in ~3 s with a spray curtain. Spray at speed on floats and hulls.
+- Meshes: pontoons with struts, wingtip floats, skis with upturned tips, jet nozzle with an afterburner flame, registration letters on the fuselage.
+- Hangar & paint shop (main menu): turntable 3D preview (drag to orbit, pinch/scroll to zoom), specs, 7 preset schemes, five colour zones, finish (matte/gloss/metallic/chrome), pattern, weathering, registration. Liveries are saved per aircraft on the device and used for every flight.
+- Navigation (`src/game/nav.ts`): a VOR/DME at every airfield and an ILS (localizer + 3° glideslope) on both ends of every ILS or ≥1500 m paved runway, each with its own frequency; GPS direct-to. NAV1 is pre-tuned to the ILS of the chosen runway end. Needles on the HUD, PFD diamonds and ND course line (glass), CDI with TO/FROM and glideslope pointer (analog panel). Weather radar on the glass ND: precipitation cells from the same cloud field that draws the clouds (green / amber / red).
+- Autopilot: HDG, NAV (VOR radial / GPS track), APP (LOC + G/S capture), ALT, VS, A/THR. With autoland (SL-320) the approach continues through flare at 40 ft, retard, touchdown, spoilers, braking and roll-out on the centreline; other aircraft hand back at 200 ft ("MINIMUMS").
+- Tablet with tabs: moving map (airfields, runways, VORs, active course or GPS leg, 2-minute track vector, zoom), NAV/GPS tuning, autopilot panel with big buttons, flight info, failures.
+- Failures that act on the real systems: engine 1/2, engine fire, pitot blocked, vacuum, electrics, gear jammed, flaps jammed, trim runaway, fuel leak, NAV radio, autopilot; plus "random failure in the next 3–15 min".
+- Tests: 17 new unit tests (fleet sanity; seven aircraft take off intact within distance limits; floatplane and amphibian float level and take off from water; a landplane sinks; scooping and dropping; afterburner; gear/flap jam and engine failure; unique nav frequencies; CDI and glideslope senses; coupled ILS approach and autoland on the centreline). 44/44 pass. The e2e run adds the hangar, a water start, the tablet map, APP coupling and failures: 27/27.
+
 ## Next
-- Phase 5: remaining 6 aircraft, hangar and paint shop, NAV/APP/autoland, VOR/ILS/GPS/map/radar, failures.
 - Phase 6: flight school, challenges, career, AI traffic, ATC, logbook, achievements.
 - Phase 7: polish, performance, 30-minute memory test.
 
 ## Known limitations
 - Not yet tested on a real iPad. All browser tests ran in headless Chromium with SwiftShader (software WebGL) at 1180×820.
 - Gliders start in the air (no winch or aerotow yet).
+- The autopilot's ILS approach was tested on flat ground in the unit tests; in the world the terrain under some approaches is uneven, and the radar altitude used for the flare follows it.
+- The calibration trimmer converges slowly for heavy jets: an "in the air" spawn can start a few knots off the target speed.
+- Registration letters are a decal on the rear fuselage only (not on the wings).

@@ -192,7 +192,7 @@ export function drawGauge(g: CanvasRenderingContext2D, x: number, y: number, r: 
 }
 
 /** Draws a complete general-aviation panel onto a canvas (1600×600 layout). */
-export function drawAnalogPanel(g: CanvasRenderingContext2D, sim: AircraftSim, fail: InstrumentFailures, extra: { qnh: number; hdgBug: number; switches: Record<string, boolean>; apOn: boolean; apMode: string; com: string; nav: string }): void {
+export function drawAnalogPanel(g: CanvasRenderingContext2D, sim: AircraftSim, fail: InstrumentFailures, extra: { qnh: number; hdgBug: number; switches: Record<string, boolean>; apOn: boolean; apMode: string; com: string; nav: string; navOut?: { valid: boolean; cdi: number; gsValid: boolean; gs: number; toFrom: string } }): void {
   const W = g.canvas.width, H = g.canvas.height;
   const sx = W / 1600, sy = H / 600;
   g.setTransform(sx, 0, 0, sy, 0, 0);
@@ -270,7 +270,18 @@ export function drawAnalogPanel(g: CanvasRenderingContext2D, sim: AircraftSim, f
   g.fillStyle = '#0a0a0a'; g.fillRect(40, 430, 1000, 60);
   g.font = 'bold 22px monospace'; g.textAlign = 'left'; g.textBaseline = 'middle';
   g.fillStyle = powered ? '#3f3' : '#222';
-  g.fillText(`COM ${extra.com}   NAV ${extra.nav}   XPDR 7000`, 56, 460);
+  g.fillText(`COM ${extra.com}  NAV ${extra.nav}`, 56, 460);
+  // CDI needle (with TO/FROM flag and glideslope pointer)
+  if (powered) {
+    const n = extra.navOut, x0 = 520, x1 = 730, ym = 460;
+    g.strokeStyle = '#3f3'; g.lineWidth = 2;
+    for (let i = -5; i <= 5; i++) { g.beginPath(); g.moveTo(x0 + (x1 - x0) * (i + 5) / 10, ym - (i % 5 === 0 ? 14 : 6)); g.lineTo(x0 + (x1 - x0) * (i + 5) / 10, ym + (i % 5 === 0 ? 14 : 6)); g.stroke(); }
+    if (n && n.valid) {
+      g.fillStyle = '#fff'; g.fillRect((x0 + x1) / 2 + n.cdi * (x1 - x0) / 2 - 3, ym - 22, 6, 44);
+      g.font = 'bold 14px monospace'; g.fillStyle = '#3f3'; g.fillText(n.toFrom || '', x1 + 6, ym - 12);
+      if (n.gsValid) { g.fillStyle = '#ffd400'; g.fillRect(x1 + 6, ym + 6 - n.gs * 16, 18, 4); }
+    } else { g.font = 'bold 14px monospace'; g.fillStyle = '#f33'; g.fillText('NAV', x1 + 6, ym); }
+  }
   g.fillStyle = powered ? (extra.apOn ? '#3f3' : '#666') : '#222';
   g.fillText(`AP ${extra.apOn ? extra.apMode : 'OFF'}`, 760, 460);
   g.setTransform(1, 0, 0, 1, 0, 0);

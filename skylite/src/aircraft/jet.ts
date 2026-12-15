@@ -13,6 +13,7 @@ export const JET: AircraftDef = {
   description: 'Single-engine fighter-class jet. Afterburner (full throttle), Mach 2, 9 g. Fast, short-legged, demanding to land.',
   maxMass: 19000,
   visual: {
+    nozzleRadius: 0.5,
     stations: [[-8.2, 0.03, 0.03, 0.0], [-7.4, 0.3, 0.32, 0.02], [-6.0, 0.55, 0.6, 0.08], [-4.6, 0.68, 0.78, 0.18], [-3.0, 0.9, 0.85, 0.1], [0.0, 1.1, 0.9, 0.0],
       [3.0, 1.05, 0.85, 0.0], [5.5, 0.8, 0.75, 0.05], [7.3, 0.6, 0.6, 0.05]],
     parts: [{ to: -4.6, part: 'nose' }, { to: 3.0, part: 'cabin' }, { to: 99, part: 'tailcone' }],

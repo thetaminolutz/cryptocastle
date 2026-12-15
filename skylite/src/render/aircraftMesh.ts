@@ -123,6 +123,8 @@ export class AircraftModel {
     this.buildProps();
     this.buildGear();
     this.buildNacelles();
+    this.buildFloats();
+    this.buildNozzles();
     if (withLights) this.buildLights();
     this.applyLivery(this.livery);
     this.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; } });
@@ -305,6 +307,81 @@ export class AircraftModel {
     }
   }
 
+  /** Pontoons and wingtip floats (hull "floats" on fuselage parts are the hull itself). */
+  private buildFloats(): void {
+    const kindOf = (part: string) => this.def.parts.find((p) => p.id === part.replace(/_[LR]$/, ''))?.kind;
+    for (const f of this.def.floats ?? []) {
+      if (kindOf(f.part) !== 'float') continue;
+      const gb = new GeoBuilder();
+      const N = 14, SEG = 14;
+      const a = new THREE.Vector3(...f.from), b = new THREE.Vector3(...f.to);
+      const h = f.width * 0.95;
+      const rows: number[] = [];
+      for (let k = 0; k <= N; k++) {
+        const t = k / N;
+        const p = a.clone().lerp(b, t);
+        // plan form: pointed bow, step at 60 %, tapered stern
+        const hw = (f.width / 2) * (t < 0.3 ? 0.25 + 0.75 * Math.sin((t / 0.3) * Math.PI / 2) : t < 0.6 ? 1 : 1 - 0.65 * ((t - 0.6) / 0.4));
+        const rocker = t < 0.25 ? (1 - t / 0.25) ** 2 * h * 0.45 : t > 0.6 ? ((t - 0.6) / 0.4) * h * 0.25 : 0;
+        const bot = p.y + rocker, top = p.y + h * (t < 0.15 ? 0.7 + 2 * t : 1) - (t > 0.85 ? (t - 0.85) * h * 1.5 : 0);
+        rows.push(gb.pos.length / 3);
+        for (let i = 0; i < SEG; i++) {
+          const th = (i / SEG) * Math.PI * 2;
+          const c = Math.cos(th), sn = Math.sin(th);
+          const yc = (bot + top) / 2, hh = (top - bot) / 2;
+          // V bottom, flat deck
+          const y = sn < 0 ? yc + hh * sn * (1 - 0.35 * Math.abs(c)) : yc + hh * Math.pow(sn, 0.5);
+          gb.add(p.x + hw * Math.sign(c) * Math.pow(Math.abs(c), 0.7), y, p.z, sn > 0.6 ? 3 : 0);
+        }
+      }
+      for (let r = 0; r < N; r++) for (let i = 0; i < SEG; i++) {
+        const i0 = rows[r] + i, i1 = rows[r] + ((i + 1) % SEG), j1 = rows[r + 1] + ((i + 1) % SEG), j0 = rows[r + 1] + i;
+        gb.tri(i0, i1, j1); gb.tri(i0, j1, j0);
+      }
+      for (const [row, front] of [[0, true], [N, false]] as const) {
+        const ctr = a.clone().lerp(b, row / N);
+        const ci = gb.add(ctr.x, ctr.y + h * 0.5, ctr.z, 0);
+        for (let i = 0; i < SEG; i++) { const i0 = rows[row] + i, i1 = rows[row] + ((i + 1) % SEG); if (front) gb.tri(ci, i1, i0); else gb.tri(ci, i0, i1); }
+      }
+      this.mesh(gb.build(), this.paint, f.part);
+      // struts to the airframe (pontoons only, wingtip floats hang from a pylon)
+      const strutTop = this.def.parts.find((p) => p.id === f.part.replace(/_[LR]$/, ''))?.joint ?? [0, 0, 0];
+      for (const zf of [0.3, 0.62]) {
+        const p0 = a.clone().lerp(b, zf); p0.y += h;
+        const p1 = new THREE.Vector3(Math.sign(p0.x || 1) * Math.abs(strutTop[0]) * (Math.abs(p0.x) > 3 ? 1 : 0.5), strutTop[1], p0.z);
+        if (Math.abs(p0.x) > 3) p1.set(p0.x, p0.y + 0.6, p0.z);
+        const len = p0.distanceTo(p1);
+        const g = new THREE.CylinderGeometry(0.035, 0.035, len, 6).translate(0, len / 2, 0);
+        const m = new THREE.Mesh(g, this.metal);
+        m.position.copy(p0); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), p1.clone().sub(p0).normalize());
+        this.geoms.push(g);
+        this.group(f.part).add(m);
+      }
+    }
+  }
+
+  /** Jet exhaust nozzle with an afterburner flame (scaled in update). */
+  private flames: { mesh: THREE.Mesh; engine: number; mat: THREE.MeshBasicMaterial }[] = [];
+  private buildNozzles(): void {
+    this.def.engines.forEach((e, ei) => {
+      if (e.type !== 'jet') return;
+      const r = this.def.visual.nozzleRadius ?? 0.45;
+      const nz = new THREE.CylinderGeometry(r * 0.85, r, r * 1.4, 16, 1, true).rotateX(Math.PI / 2).translate(e.pos[0], e.pos[1], e.pos[2] - r * 0.7);
+      const nm = new THREE.Mesh(nz, new THREE.MeshStandardMaterial({ color: 0x3b3a38, roughness: 0.5, metalness: 0.9, side: THREE.DoubleSide }));
+      this.geoms.push(nz);
+      this.group(e.part).add(nm);
+      if (!e.afterburner) return;
+      const fg = new THREE.ConeGeometry(r * 0.8, r * 7, 16, 1, true).rotateX(-Math.PI / 2).translate(0, 0, r * 3.5);
+      const mat = new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+      const fm = new THREE.Mesh(fg, mat);
+      fm.position.set(e.pos[0], e.pos[1], e.pos[2]);
+      fm.castShadow = false;
+      this.geoms.push(fg);
+      this.group(e.part).add(fm);
+      this.flames.push({ mesh: fm, engine: ei, mat });
+    });
+  }
+
   private buildGear(): void {
     this.def.gear.forEach((gd, gi) => {
       const attach = new THREE.Vector3(...gd.attach);
@@ -319,6 +396,20 @@ export class AircraftModel {
       const hub = new THREE.Mesh(new THREE.CylinderGeometry(gd.radius * 0.5, gd.radius * 0.5, width * 1.05, 12).rotateZ(Math.PI / 2), this.metal);
       this.geoms.push(tyre.geometry, hub.geometry);
       wheel.add(tyre, hub);
+      if (gd.ski) {
+        tyre.visible = false; hub.visible = false;
+        const L = gd.radius * 6, W = Math.max(0.22, gd.radius * 0.9);
+        const sk = new THREE.BoxGeometry(W, 0.05, L).translate(0, -gd.radius + 0.03, 0);
+        // upturned tip
+        const pa = sk.getAttribute('position') as THREE.BufferAttribute;
+        for (let i = 0; i < pa.count; i++) if (pa.getZ(i) < 0) pa.setY(i, pa.getY(i) + 0.12);
+        sk.computeVertexNormals();
+        const skm = new THREE.Mesh(sk, this.metal);
+        this.geoms.push(sk);
+        const skiG = new THREE.Group(); skiG.add(skm);
+        steer.add(skiG);
+        (wheel as THREE.Group).userData.ski = skiG;
+      }
       steer.add(wheel);
       if (this.def.visual.fairings && !gd.ski && gd.radius > 0.1) {
         const f = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10).scale(width * 0.9, gd.radius * 0.85, gd.radius * 1.9), this.paint);
@@ -424,6 +515,53 @@ export class AircraftModel {
     this.paint.needsUpdate = true;
   }
 
+  /** Gear extended and uncompressed, for static display (hangar). */
+  restPose(): void {
+    for (const g of this.gears) {
+      const gd = this.def.gear[g.index];
+      g.strut.scale.set(1, Math.max(0.05, gd.length - gd.radius * 0.3), 1);
+      g.wheel.position.set(0, -gd.length, 0);
+      const ski = g.wheel.userData.ski as THREE.Group | undefined;
+      if (ski) ski.position.y = -gd.length;
+    }
+  }
+
+  /** Registration letters on both sides of the rear fuselage (a canvas decal). */
+  private regMeshes: THREE.Mesh[] = [];
+  setRegistration(text: string): void {
+    for (const m of this.regMeshes) { m.parent?.remove(m); m.geometry.dispose(); const mat = m.material as THREE.MeshStandardMaterial; mat.map?.dispose(); mat.dispose(); }
+    this.regMeshes = [];
+    if (!text || typeof document === 'undefined') return;
+    const st = this.def.visual.stations;
+    const z0 = st[0][0], z1 = st[st.length - 1][0];
+    const zt = z0 + (z1 - z0) * 0.72;
+    let k = 0; while (k < st.length - 2 && st[k + 1][0] < zt) k++;
+    const f = Math.min(1, Math.max(0, (zt - st[k][0]) / Math.max(1e-3, st[k + 1][0] - st[k][0])));
+    const hw = st[k][1] + (st[k + 1][1] - st[k][1]) * f, hh = st[k][2] + (st[k + 1][2] - st[k][2]) * f, yc = st[k][3] + (st[k + 1][3] - st[k][3]) * f;
+    if (hw < 0.12) return;
+    const cv = document.createElement('canvas'); cv.width = 512; cv.height = 128;
+    const g = cv.getContext('2d');
+    if (!g) return;
+    g.clearRect(0, 0, 512, 128);
+    const dark = new THREE.Color(this.livery.body).getHSL({ h: 0, s: 0, l: 0 }).l > 0.5;
+    g.fillStyle = dark ? '#1a1c20' : '#f2f2f2';
+    g.font = 'bold 96px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(text, 256, 68, 500);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const h = Math.min(hh * 0.55, 1.6), w = h * 4;
+    const part = this.def.visual.parts.find((p) => zt <= p.to)?.part ?? this.def.visual.parts[0].part;
+    for (const side of [1, -1]) {
+      const mat = new THREE.MeshStandardMaterial({ map: tex, transparent: true, roughness: 0.4, polygonOffset: true, polygonOffsetFactor: -2, depthWrite: false });
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+      m.position.set(side * hw * 1.02, yc, zt);
+      m.rotation.y = side * Math.PI / 2;
+      m.castShadow = false;
+      this.group(part).add(m);
+      this.regMeshes.push(m);
+    }
+  }
+
   /**
    * Pose the model from the simulation.
    * @param renderPos datum position in render space
@@ -467,6 +605,16 @@ export class AircraftModel {
       g.steer.rotation.x = gd.side === 0 ? -ret * 1.6 : 0;
       g.steer.rotation.z = gd.side !== 0 ? gd.side * ret * 1.55 : 0;
       g.steer.visible = !st.broken && extend > 0.02;
+      const ski = g.wheel.userData.ski as THREE.Group | undefined;
+      if (ski) ski.position.y = -len;
+    }
+    for (const f of this.flames) {
+      const e = sim.engines[f.engine];
+      const ab = e.afterburning ? 1 : 0;
+      const k = ab * (0.85 + 0.15 * Math.sin(time * 53 + f.engine));
+      f.mat.opacity = 0.75 * k;
+      f.mesh.visible = k > 0.01;
+      f.mesh.scale.set(1, 1, 0.6 + 0.5 * k);
     }
     // lights
     for (const l of this.navLights) {
@@ -479,6 +627,7 @@ export class AircraftModel {
   }
 
   dispose(): void {
+    this.setRegistration('');
     for (const g of this.geoms) g.dispose();
     this.paint.dispose(); this.glass.dispose(); this.metal.dispose(); this.rubber.dispose();
     this.root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); } });

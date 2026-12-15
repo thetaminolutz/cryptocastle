@@ -7,6 +7,9 @@ import type { SimSnapshot } from '../physics/aircraft';
 import type { AircraftDef } from '../physics/types';
 import { Assists, type PilotInput } from '../physics/assists';
 import { Autopilot } from '../physics/autopilot';
+import { NavSystem, NAVAIDS } from './nav';
+import { FailureManager, type FailureTarget } from './failures';
+import { Tablet } from '../ui/tablet';
 import { trimSim } from '../physics/trim';
 import { AIRCRAFT } from '../aircraft';
 import { WorldEnvironment } from '../world/world';
@@ -14,8 +17,9 @@ import { WEATHER_PRESETS, type WeatherParams } from '../world/weather';
 import { LANDMARKS, ensureTownsNear } from '../world/features';
 import { WorldDetail } from '../render/worldDetail';
 import { WeatherFx } from '../render/weatherFx';
+import { cloudDensity, cloudValue } from '../world/cloudField';
 import { TerrainLOD } from '../world/terrainLOD';
-import { AIRPORT_GEO, LAKES, meshHeight, waterLevel } from '../world/terrain';
+import { AIRPORT_GEO, LAKES, findWaterSpot, meshHeight, waterLevel } from '../world/terrain';
 import { AIRPORTS, type Airport, runwayNames } from '../world/airports';
 import { SkySystem } from '../render/sky';
 import { AircraftModel, type Livery } from '../render/aircraftMesh';
@@ -24,6 +28,7 @@ import { CameraRig } from '../render/cameras';
 import { Cockpit } from '../render/cockpit';
 import type { RenderSystem } from '../render/renderer';
 import { Hud, type Warning } from '../ui/hud';
+import { liveryFor } from '../ui/hangar';
 import { TouchControls, type InputAction } from '../ui/touch';
 import type { InstrumentFailures } from '../ui/instruments';
 import type { AudioEngine } from '../audio/audio';
@@ -32,7 +37,10 @@ import { t } from '../core/i18n';
 import * as store from '../core/storage';
 import { CrashController, crashLabSpawn, type CrashLabConfig } from './crash';
 
-export type StartKind = 'runway' | 'air' | 'final' | 'apron';
+export type StartKind = 'runway' | 'air' | 'final' | 'apron' | 'water';
+
+/** can this aircraft sit on water (pontoons or a hull)? */
+export const canFloat = (d: AircraftDef) => !!d.floats?.length;
 export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
 
 export const SEASONS: Record<Season, { day: number; snowline: number; temp: number; tint: [number, number, number]; trees: [number, number, number] }> = {
@@ -78,6 +86,21 @@ export class FlightSession {
   sim: AircraftSim;
   assists = new Assists();
   ap = new Autopilot();
+  nav = new NavSystem();
+  failures = new FailureManager();
+  apFailed = false;
+  private tablet: Tablet | null = null;
+  /** weather radar return 0..1 at a world point: cloud cells × precipitation */
+  private radarFn = (x: number, z: number): number => {
+    const p = this.env.weather.p;
+    const wet = Math.max(p.rain, p.snow * 0.6, p.storm);
+    if (wet < 0.05) return 0;
+    const cx = x - this.wfx.drift.x, cz = z - this.wfx.drift.y;
+    if (cloudDensity(cx, cz, p.clouds) < 0.3) return 0;
+    // precipitation cells: a finer sample of the same field, thresholded by how wet it is
+    const cell = cloudValue(cx * 0.7 + 9100, cz * 0.7 - 4700);
+    return Math.max(0, Math.min(1, (cell - (1 - wet * 0.42)) / 0.25));
+  };
   scene = new THREE.Scene();
   worldRoot = new THREE.Group();
   origin = new THREE.Vector3();
@@ -192,7 +215,9 @@ export class FlightSession {
     }
     this.worldRoot.add(this.lakes);
     // aircraft
-    this.model = new AircraftModel(this.def, cfg.livery, true);
+    const livery = cfg.livery ?? liveryFor(this.def.id);
+    this.model = new AircraftModel(this.def, livery, true);
+    this.model.setRegistration(livery.registration ?? '');
     this.model.enableLandingLight(pv.landingLight);
     this.model.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; } });
     this.scene.add(this.model.root);
@@ -212,6 +237,17 @@ export class FlightSession {
     this.hud = new Hud(this.container, settings);
     this.touch = new TouchControls(this.container, settings);
     this.touch.onAction = (a) => this.action(a);
+    this.touch.showScooper(!!this.def.scooper);
+    this.ap.onDisconnect = (why) => { this.hud.flash(`AP ${why}`, 2.5); this.audio.beep(600, 0.6); this.updateLabels(); };
+    this.failures.onFail = () => { this.audio.beep(900, 0.4); };
+    {
+      // NAV1 pre-tuned: the ILS of the chosen runway end, else the field's VOR
+      const ap0 = this.airport(), rw0 = ap0.runways[Math.min(cfg.runway, ap0.runways.length - 1)];
+      const crs = ((rw0.heading + (cfg.end ? 180 : 0)) * Math.PI) / 180;
+      const ils = NAVAIDS.find((n) => n.airport === ap0.id && n.kind === 'ILS' && Math.abs(Math.atan2(Math.sin(n.course! - crs), Math.cos(n.course! - crs))) < 0.05);
+      const vor = NAVAIDS.find((n) => n.airport === ap0.id && n.kind === 'VOR');
+      if (ils) this.nav.tune(ils); else if (vor) { this.nav.tune(vor); this.nav.obs = crs; }
+    }
     this.touch.onLook = (dx, dy) => this.cams.look(dx, dy);
     this.touch.onZoom = (f) => this.cams.zoom(f);
     this.bindTap();
@@ -269,6 +305,19 @@ export class FlightSession {
     let start = cfg.start;
     if (!def.engines.length && (start === 'runway' || start === 'apron')) start = 'air'; // gliders: launch in the air (winch/aerotow later)
     const thrX = cx - dir.x * (rw.length / 2 - Math.min(40, rw.length * 0.1)), thrZ = cz - dir.z * (rw.length / 2 - Math.min(40, rw.length * 0.1));
+    if (start === 'water' && !canFloat(def)) start = 'runway';
+    if (start === 'water') {
+      const w = findWaterSpot(ap.x + (ap.id === 'SKCV' ? 3000 : 0), ap.z, 90000);
+      if (w) {
+        sim.placeOnGround(w.x, w.z, w.heading);
+        sim.controls.gearDown = false; sim.gearPos = def.gear.some((g) => g.retract) ? 0 : 1;
+        sim.startEngines(true);
+        sim.controls.throttle = 0;
+        sim.updateMass();
+        return;
+      }
+      start = 'runway';
+    }
     if (start === 'runway') {
       sim.placeOnGround(thrX, thrZ, h);
       sim.startEngines(true);
@@ -294,7 +343,8 @@ export class FlightSession {
       const alt = final ? geo.elev + dist * Math.tan((3 * Math.PI) / 180) + 15 : geo.elev + 900;
       const x = thrX - dir.x * dist, z = thrZ - dir.z * dist;
       const s = def.speeds;
-      const ias = final ? s.vref * 1.05 : def.engines.length ? s.cruise * 0.9 : s.bestGlide;
+      // jets start at 250 kt (the speed limit below 10 000 ft), others near cruise
+      const ias = final ? s.vref * 1.05 : def.engines.length ? (def.engines[0].type === 'jet' ? Math.min(250, s.cruise * 0.9) : s.cruise * 0.9) : s.bestGlide;
       if (final) {
         sim.controls.flapLever = Math.max(0, def.flapDetents.length - 2);
         sim.flap = def.flapDetents[sim.controls.flapLever];
@@ -380,10 +430,12 @@ export class FlightSession {
       case 'autopilot':
         if (!def.autopilot) { this.hud.flash(t('noAutopilot'), 2); break; }
         if (this.ap.on) { this.ap.disengage(); this.audio.beep(600, 0.5); }
-        else if (!sim.tel.onGround) this.ap.engage(sim);
+        else this.engageAp();
         break;
       case 'rewind': this.rewind(10); break;
       case 'tablet': this.toggleTablet(); break;
+      case 'scoop': if (def.scooper) { c.scoop = !c.scoop; this.touch.setLatched('scoop', !!c.scoop); this.hud.flash(t(c.scoop ? 'scoopDown' : 'scoopUp'), 1.5); } break;
+      case 'drop': if (def.scooper) { c.drop = !c.drop; this.touch.setLatched('drop', !!c.drop); if (c.drop) this.hud.flash(t('dropping'), 1.5); } break;
     }
     this.updateLabels();
   }
@@ -421,7 +473,7 @@ export class FlightSession {
   }
 
   // ------------------------------------------------------------ overlays
-  private closeOverlay(): void { this.overlay?.remove(); this.overlay = null; }
+  private closeOverlay(): void { if (this.tablet) { this.tablet.dispose(); this.tablet = null; } this.overlay?.remove(); this.overlay = null; }
   closeOverlayPublic(): void { this.closeOverlay(); }
 
   /** Generic overlay with [data-a] buttons. */
@@ -493,43 +545,31 @@ export class FlightSession {
     this.overlay = o;
   }
 
-  private toggleTablet(): void {
-    if (this.overlay?.classList.contains('tablet')) { this.closeOverlay(); return; }
+  private toggleTablet(tab?: 'info' | 'map' | 'ap' | 'fail'): void {
+    if (this.tablet) { this.closeOverlay(); return; }
     this.closeOverlay();
-    const o = document.createElement('div');
-    o.className = 'overlay tablet';
-    o.innerHTML = `<div class="panel tabletpanel"><h2>${t('tablet')}</h2><div class="tbody"></div>
-      <div><button data-a="checklist">${t('checklist')}</button> <button data-a="close" class="primary">${t('back')}</button></div></div>`;
-    const body = o.querySelector<HTMLDivElement>('.tbody')!;
-    this.container.appendChild(o);
-    this.overlay = o;
-    const render = () => {
-      if (this.overlay !== o) return;
-      const s = this.sim, tel = s.tel, w = this.env.weather.p;
-      // nearest airfields
-      const near = AIRPORT_GEO.map((g) => ({ g, d: Math.hypot(g.ap.x - s.pos.x, g.ap.z - s.pos.z), b: Math.atan2(g.ap.x - s.pos.x, -(g.ap.z - s.pos.z)) }))
-        .sort((a, b) => a.d - b.d).slice(0, 5);
-      const deg = (r: number) => String(Math.round(((r * 180) / Math.PI + 360) % 360)).padStart(3, '0');
-      const fuelKg = s.fuel.reduce((a, b) => a + b, 0), cap = this.def.tanks.reduce((a, b) => a + b.capacity, 0);
-      const endurance = tel.fuelFlow > 1e-5 ? fuelKg / tel.fuelFlow / 60 : Infinity;
-      const html = `
-        <div class="cols"><div>
-        <h3>${t('nearest')}</h3><table>${near.map((n) => `<tr><td><b>${n.g.ap.id}</b> ${n.g.ap.name}</td><td>${deg(n.b)}°</td><td>${(n.d / 1852).toFixed(1)} NM</td><td>${runwayNames(n.g.ap, 0).join('/')}</td></tr>`).join('')}</table>
-        <h3>${t('weather')}</h3><p>${t('wind')} ${String(Math.round(w.windDir)).padStart(3, '0')}° / ${Math.round(w.windSpeed)} kt${w.gusts > 1 ? ' G' + Math.round(w.windSpeed + w.gusts) : ''} · ${Math.round(w.tempC - tel.alt * 0.0065)} °C · QNH ${Math.round(w.qnh)} · ${t('visibility')} ${(this.env.weather.visibility() / 1000).toFixed(1)} km</p>
-        </div><div>
-        <h3>${t('fuelWeight')}</h3><p>${t('fuel')}: ${fuelKg.toFixed(0)} / ${cap.toFixed(0)} kg · ${isFinite(endurance) ? Math.round(endurance) + ' min' : '—'}</p>
-        <p>${t('mass')}: ${tel.mass.toFixed(0)} kg (max ${this.def.maxMass} kg) · CG ${tel.cgPct.toFixed(0)}% MAC</p>
-        <h3>${t('speedsTitle')}</h3><p>Vs0 ${this.def.speeds.vs0} · Vs1 ${this.def.speeds.vs1} · Vr ${this.def.speeds.vr} · Vy ${this.def.speeds.vy} · Vref ${this.def.speeds.vref} · ${t('bestGlide')} ${this.def.speeds.bestGlide} kt</p>
-        </div></div>`;
-      body.innerHTML = html;
+    const host = {
+      sim: this.sim, def: this.def, ap: this.ap, nav: this.nav, env: this.env, failures: this.failures,
+      failTarget: () => this.failTarget(),
+      engageAp: () => this.engageAp(),
+      showChecklist: () => { this.closeOverlay(); this.showChecklist(); },
+      close: () => this.closeOverlay()
     };
-    render();
-    const iv = setInterval(() => { if (this.overlay !== o) clearInterval(iv); else render(); }, 1000);
-    o.addEventListener('click', (e) => {
-      const a = (e.target as HTMLElement).dataset?.a;
-      if (a === 'close') this.closeOverlay();
-      if (a === 'checklist') this.showChecklist();
-    });
+    this.tablet = new Tablet(this.container, host, tab);
+    this.overlay = this.tablet.el;
+  }
+
+  failTarget(): FailureTarget {
+    const self = this;
+    return { sim: this.sim, fail: this.fail, nav: this.nav, get apFailed() { return self.apFailed; }, set apFailed(v: boolean) { self.apFailed = v; if (v && self.ap.on) { self.ap.disengage(); self.updateLabels(); } } };
+  }
+
+  engageAp(): void {
+    if (!this.def.autopilot) { this.hud.flash(t('noAutopilot'), 2); return; }
+    if (this.apFailed || this.fail.electrics) { this.hud.flash(t('apFail'), 2); this.audio.beep(600, 0.5); return; }
+    if (this.sim.tel.onGround) return;
+    this.ap.engage(this.sim);
+    this.updateLabels();
   }
 
   // ------------------------------------------------------------ rewind & save
@@ -640,8 +680,9 @@ export class FlightSession {
       while (this.acc >= DT && n < 24) {
         this.prevPos.copy(sim.pos); this.prevQ.copy(sim.q);
         this.assists.apply(sim, pi, DT);
-        if (!this.ap.on || !this.ap.spdOn) sim.controls.throttle = pi.throttle;
-        this.ap.apply(sim, DT);
+        const apThr = this.ap.on && (this.ap.spdOn || this.ap.vert === 'FLARE' || this.ap.lat === 'ROLL');
+        if (!apThr) sim.controls.throttle = pi.throttle;
+        this.ap.apply(sim, DT, this.nav.update(sim.pos.x, sim.pos.y, sim.pos.z));
         sim.step(DT);
         this.crash.afterStep(DT);
         this.acc -= DT; n++;
@@ -709,7 +750,7 @@ export class FlightSession {
     this.model.update(sim, this.renderDatum, this.renderQ, dtReal * (this.paused ? 0 : this.slowmo), night, this.time, inside);
     this.cockpit.group.visible = inside;
     this.cockpit.update(dtReal, this.fail, {
-      qnh: w.p.qnh, hdgBug: this.ap.hdg, apOn: this.ap.on, apMode: this.ap.modeText, com: '122.800', nav: '110.50',
+      qnh: w.p.qnh, hdgBug: this.ap.hdg, apOn: this.ap.on, apMode: this.ap.modeText, com: '122.800', nav: this.nav.source === 'GPS' ? 'GPS' : this.nav.freq.toFixed(2), navOut: this.nav.out, radar: this.radarFn,
       rain: inside ? w.p.rain : 0, night, speed: sim.tel.tas,
       apTargets: { hdg: this.ap.hdg, alt: this.ap.alt, spd: this.ap.spd, vs: this.ap.vs }
     });
@@ -717,7 +758,7 @@ export class FlightSession {
     // HUD, warnings, audio
     this.hud.warnings = this.ready && !this.crash.replay && !this.crash.crashed ? this.computeWarnings(dtReal) : [];
     this.crash.frame(dtReal, this.ready && !this.paused);
-    this.hud.draw(dtReal, sim, inside, { ap: this.ap.modeText, replay: !!this.crash.replay, paused: this.paused });
+    this.hud.draw(dtReal, sim, inside, { ap: this.ap.modeText, replay: !!this.crash.replay, paused: this.paused, nav: this.nav.out });
     const cam = this.cams.camera;
     cam.updateMatrixWorld();
     _v.copy(this.renderDatum).applyMatrix4(cam.matrixWorldInverse);
@@ -733,6 +774,8 @@ export class FlightSession {
 
   private postStep(dt: number): void {
     const sim = this.sim, tel = sim.tel;
+    this.nav.failed = this.fail.electrics || this.failures.isActive('navRadio');
+    this.failures.update(sim.t, !tel.onGround && tel.agl > 150, this.failTarget());
     // starter: release once the engine runs, give up after a while
     if (this.starterTimer > 0) {
       this.starterTimer -= dt;

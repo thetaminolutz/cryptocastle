@@ -41,7 +41,7 @@ export class WeatherFx {
   private iSize: THREE.InstancedBufferAttribute;
   private builtAt = new THREE.Vector3(1e9, 0, 0);
   private builtKey = '';
-  private drift = new THREE.Vector2();
+  drift = new THREE.Vector2();
   private deckLow: THREE.Mesh;
   private deckMat: THREE.MeshLambertMaterial;
   private rain: THREE.LineSegments;

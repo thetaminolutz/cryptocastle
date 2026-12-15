@@ -102,7 +102,9 @@ export function drawPFD(g: CanvasRenderingContext2D, sim: AircraftSim, x: number
   g.restore();
 }
 
-export function drawND(g: CanvasRenderingContext2D, sim: AircraftSim, x: number, y: number, w: number, h: number, rangeNm = 20): void {
+export interface NavLike { valid: boolean; ident: string; kind: string; course: number; xtk: number; cdi: number; gsValid: boolean; gs: number; dme: number; toFrom: string }
+
+export function drawND(g: CanvasRenderingContext2D, sim: AircraftSim, x: number, y: number, w: number, h: number, rangeNm = 20, nav?: NavLike, radar?: (x: number, z: number) => number): void {
   const t = sim.tel;
   g.save();
   g.beginPath(); g.rect(x, y, w, h); g.clip();
@@ -120,8 +122,20 @@ export function drawND(g: CanvasRenderingContext2D, sim: AircraftSim, x: number,
     g.beginPath(); g.moveTo(Math.cos(a) * R, Math.sin(a) * R); g.lineTo(Math.cos(a) * (R - l), Math.sin(a) * (R - l)); g.stroke();
     if (d % 30 === 0) txt(g, String(d / 10), Math.cos(a) * (R - 34), Math.sin(a) * (R - 34), 15);
   }
-  // airports
   const scale = R / (rangeNm * 1852);
+  // weather radar: precipitation intensity in a 60° fan ahead (green / amber / red)
+  if (radar) {
+    const hd0 = t.heading;
+    for (let ri = 1; ri <= 14; ri++) for (let ai = -9; ai <= 9; ai++) {
+      const rr = (ri / 14) * R, a = (ai / 9) * (Math.PI / 3);
+      const dist = rr / scale, brg = hd0 + a;
+      const v = radar(sim.pos.x + Math.sin(brg) * dist, sim.pos.z - Math.cos(brg) * dist);
+      if (v < 0.2) continue;
+      g.fillStyle = v > 0.75 ? 'rgba(255,40,40,0.55)' : v > 0.45 ? 'rgba(255,200,0,0.5)' : 'rgba(40,200,60,0.4)';
+      g.beginPath(); g.arc(Math.sin(a) * rr, -Math.cos(a) * rr, R / 22, 0, Math.PI * 2); g.fill();
+    }
+  }
+  // airports
   const px = sim.pos.x, pz = sim.pos.z;
   for (const ap of AIRPORT_GEO) {
     const dx = ap.ap.x - px, dz = ap.ap.z - pz;
@@ -131,6 +145,14 @@ export function drawND(g: CanvasRenderingContext2D, sim: AircraftSim, x: number,
     const sx = Math.sin(ang) * d, sy = -Math.cos(ang) * d;
     g.strokeStyle = '#0ff'; g.beginPath(); g.arc(sx, sy, 7, 0, Math.PI * 2); g.stroke();
     txt(g, ap.ap.id, sx + 34, sy, 13, '#0ff');
+  }
+  // active course line (VOR / ILS / GPS) offset by the cross-track error
+  if (nav && nav.valid) {
+    const a = nav.course - hdg;
+    const dx = Math.sin(a), dy = -Math.cos(a), rx = Math.cos(a), ry = Math.sin(a);
+    const off = nav.xtk * scale;
+    g.strokeStyle = nav.kind === 'GPS' ? '#e04cff' : '#3ee07a'; g.lineWidth = 3;
+    g.beginPath(); g.moveTo(rx * off - dx * R * 2, ry * off - dy * R * 2); g.lineTo(rx * off + dx * R * 2, ry * off + dy * R * 2); g.stroke();
   }
   // aircraft symbol
   g.strokeStyle = '#ffd400'; g.lineWidth = 4;
@@ -142,6 +164,7 @@ export function drawND(g: CanvasRenderingContext2D, sim: AircraftSim, x: number,
   txt(g, `${String(Math.round(wdir)).padStart(3, '0')}°/${wkt.toFixed(0)}`, x + 14, y + 22, 16, '#fff', 'left');
   txt(g, `GS ${(t.gs / 0.5144).toFixed(0)}  TAS ${(t.tas / 0.5144).toFixed(0)}`, x + w - 14, y + 22, 16, '#fff', 'right');
   txt(g, `${rangeNm} NM`, x + w - 14, y + h - 16, 14, '#aaa', 'right');
+  if (nav && nav.valid) txt(g, `${nav.kind} ${nav.ident}  CRS ${String(Math.round(((nav.course / D2R) % 360 + 360) % 360)).padStart(3, '0')}  ${(nav.dme / 1852).toFixed(1)} NM`, x + 14, y + h - 16, 15, nav.kind === 'GPS' ? '#e04cff' : '#3ee07a', 'left');
 }
 
 export function drawEICAS(g: CanvasRenderingContext2D, sim: AircraftSim, x: number, y: number, w: number, h: number): void {
@@ -170,13 +193,31 @@ export function drawEICAS(g: CanvasRenderingContext2D, sim: AircraftSim, x: numb
   txt(g, `GW ${(sim.mass / 1000).toFixed(1)} T  CG ${sim.tel.cgPct.toFixed(0)}%`, x + w / 2, y + h - 20, 14, '#aaa');
 }
 
-export function drawGlassPanel(g: CanvasRenderingContext2D, sim: AircraftSim, fail: InstrumentFailures, extra: { apOn: boolean; apMode: string; apTargets?: Record<string, number> }): void {
+export function drawGlassPanel(g: CanvasRenderingContext2D, sim: AircraftSim, fail: InstrumentFailures, extra: { apOn: boolean; apMode: string; apTargets?: Record<string, number>; nav?: NavLike; radar?: (x: number, z: number) => number }): void {
   const W = g.canvas.width, H = g.canvas.height;
   g.setTransform(W / 1600, 0, 0, H / 600, 0, 0);
   g.fillStyle = '#1d2024'; g.fillRect(0, 0, 1600, 600);
   if (fail.electrics) { g.fillStyle = '#050505'; g.fillRect(30, 30, 1540, 540); g.setTransform(1, 0, 0, 1, 0, 0); return; }
   drawPFD(g, sim, 30, 30, 500, 540, fail, { on: extra.apOn, mode: extra.apMode, targets: extra.apTargets });
-  drawND(g, sim, 550, 30, 500, 540);
+  drawND(g, sim, 550, 30, 500, 540, 20, extra.nav, extra.radar);
+  if (extra.nav) drawDeviation(g, extra.nav, 30, 30, 500, 540);
   drawEICAS(g, sim, 1070, 30, 500, 540);
   g.setTransform(1, 0, 0, 1, 0, 0);
+}
+
+/** localizer / glideslope diamonds on the PFD */
+function drawDeviation(g: CanvasRenderingContext2D, n: NavLike, x: number, y: number, w: number, h: number): void {
+  if (!n.valid) return;
+  const cx = x + w / 2, by = y + h - 70;
+  g.strokeStyle = '#fff'; g.lineWidth = 2;
+  for (let i = -2; i <= 2; i++) if (i) { g.beginPath(); g.arc(cx + i * 40, by, 5, 0, Math.PI * 2); g.stroke(); }
+  g.fillStyle = '#e04cff';
+  const lx = cx + n.cdi * 80;
+  g.beginPath(); g.moveTo(lx - 10, by); g.lineTo(lx, by - 8); g.lineTo(lx + 10, by); g.lineTo(lx, by + 8); g.closePath(); g.fill();
+  if (n.gsValid) {
+    const gx = x + w - 120, cy = y + h * 0.5;
+    for (let i = -2; i <= 2; i++) if (i) { g.beginPath(); g.arc(gx, cy + i * 40, 5, 0, Math.PI * 2); g.stroke(); }
+    const gy = cy - n.gs * 80;
+    g.beginPath(); g.moveTo(gx - 8, gy); g.lineTo(gx, gy - 10); g.lineTo(gx + 8, gy); g.lineTo(gx, gy + 10); g.closePath(); g.fill();
+  }
 }
