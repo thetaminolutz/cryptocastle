@@ -82,7 +82,7 @@ export class DamageModel {
       const bodyPoint = s.probes[e.probe]?.pos ?? _v.set(0, 0, 0);
       this.stepLoads.set(e.part, { load, point: (prev?.point ?? new Vector3()).copy(bodyPoint), vn: e.normalSpeed, vt: e.tangentSpeed, surface: e.surface });
     }
-    if (!this.firstImpact && (e.normalSpeed > 1.5 || e.tangentSpeed > 5)) {
+    if (!this.firstImpact && (e.probe >= 0 ? e.normalSpeed > 1.5 || e.tangentSpeed > 5 : e.normalSpeed > 3.5)) {
       const t = s.tel;
       this.firstImpact = { t: s.t, speed: s.vel.length(), vs: -s.vel.y, pitch: t.pitch, bank: t.bank, surface: e.surface, part: e.part };
     }

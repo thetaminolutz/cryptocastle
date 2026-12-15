@@ -64,12 +64,14 @@ export class Assists {
       this.holding = false;
       this.holdPitch = t.pitch;
       // on the ground the stick also steers the nose wheel and rudder
-      yaw = clamp(inp.yaw + inp.roll * 0.8, -1, 1);
+      // anti ground-loop yaw damping (taildraggers) once rolling
+      const gs = Math.hypot(sim.vel.x, sim.vel.z);
+      yaw = clamp(inp.yaw + inp.roll * 0.8 + (gs > 4 ? sim.omega.y * 1.2 : 0), -1, 1);
       roll = clamp(inp.roll * 0.5, -1, 1);
       pitch = inp.pitch;
     }
     c.pitch = pitch; c.roll = roll; c.yaw = yaw;
     // auto-start: advancing the throttle with a dead engine cranks it
-    for (const e of sim.engines) if (!e.running && !e.failed && inp.throttle > 0.05 && e.def.type === 'piston') e.starter = true;
+    for (const e of sim.engines) if (!e.running && !e.failed && inp.throttle > 0.05) e.starter = true;
   }
 }

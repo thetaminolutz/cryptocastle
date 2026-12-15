@@ -32,12 +32,14 @@ export function trimSim(sim: AircraftSim, iasKt: number, seconds = 60, gamma = 0
     }
     thetaCmd = clamp(thetaCmd, -0.35, 0.35);
     const extra = fixedThrottle === undefined ? (gamma - fpa) * 0.6 : spdErr * 0.4;
-    const stick = clamp(3 * (thetaCmd + extra - t.pitch) - 1.2 * sim.omega.x, -1, 1);
+    // gain scheduling: elevator power grows with dynamic pressure (≈ ias²)
+    const g = clamp((40 / Math.max(20, t.ias)) ** 2, 0.08, 1);
+    const stick = clamp(g * (3 * (thetaCmd + extra - t.pitch) - 1.2 * sim.omega.x), -1, 1);
     // bleed the steady stick force into the trim tab
     c.trim = clamp(c.trim + stick * dt * 0.5, -1, 1);
     c.pitch = clamp(stick, -1, 1);
     c.roll = clamp(-2.5 * t.bank + 0.4 * sim.omega.z, -1, 1);
-    c.yaw = clamp(-t.ny * 2 - 0.5 * sim.omega.y, -1, 1) * 0.5;
+    c.yaw = clamp(-0.5 * sim.omega.y, -1, 1) * 0.5; // yaw damping only: ball-centring can fight big rudders
     sim.step(dt);
   }
   const ok = Math.abs(sim.tel.ias - target) < target * 0.05 && Math.abs(sim.tel.vs - Math.sin(gamma) * sim.tel.tas) < 1;

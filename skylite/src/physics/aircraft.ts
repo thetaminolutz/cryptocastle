@@ -138,7 +138,7 @@ export interface Telemetry {
   tas: number; ias: number; mach: number; gs: number; alpha: number; beta: number;
   nz: number; ny: number; nx: number; agl: number; alt: number; vs: number;
   heading: number; pitch: number; bank: number; turnRate: number; slip: number;
-  onGround: boolean; stall: number; overspeed: boolean; fuel: number; fuelFlow: number;
+  onGround: boolean; onWater?: boolean; stall: number; overspeed: boolean; fuel: number; fuelFlow: number;
   mass: number; cgPct: number; flap: number; gearPos: number; spoiler: number;
   rho: number; oat: number; windX: number; windZ: number; groundEffect: number; inWater: boolean;
 }
@@ -242,7 +242,9 @@ export function buildSections(def: AircraftDef): Section[] {
       if (rr > R * 1.15) continue;
       // slipstream contracts and develops: ~1.0·vi at the disc, ~2·vi far aft
       const develop = 1 + Math.min(1, along / (R * 2));
-      const edge = 1 - clamp((rr - R * 0.85) / (R * 0.3), 0, 1);
+      let edge = 1 - clamp((rr - R * 0.85) / (R * 0.3), 0, 1);
+      // a wing-mounted engine's slipstream is turned and mixed by the wing ahead of the tail
+      if (s.isTail && Math.abs(e.pos[0]) > 1) edge *= 0.25;
       const tdir = new Vector3().crossVectors(axis, radial).normalize().multiplyScalar(e.prop.spin);
       s.wash.push({ engine: ei, factor: develop * edge, tdir });
     }
@@ -270,6 +272,9 @@ export class AircraftSim {
   surfaceDefl: number[] = [];
   fuel: number[];
   payload: number[];
+  /** a float or hull is in the water this step */
+  floatContact = false;
+  private floatParts = new Set<string>();
   ice = 0;                 // kg of ice on the airframe
   // structure
   parts: PartState[];
@@ -323,6 +328,7 @@ export class AircraftSim {
     for (const p of this.parts) for (const c of p.def.contacts ?? []) this.probes.push({ part: p.def.id, pos: v3(c), force: 0, vel: 0, surface: 'grass', active: false, world: new Vector3() });
     this.fuel = def.tanks.map((t) => t.capacity * 0.75);
     this.payload = def.stations.map((s) => s.default);
+    for (const f of def.floats ?? []) this.floatParts.add(f.part);
     this.wingSpanRef = def.span;
     this.tel = {
       tas: 0, ias: 0, mach: 0, gs: 0, alpha: 0, beta: 0, nz: 1, ny: 0, nx: 0, agl: 0, alt: 0, vs: 0, heading: 0, pitch: 0, bank: 0, turnRate: 0, slip: 0,
@@ -510,7 +516,7 @@ export class AircraftSim {
     const iceFrac = clamp(this.ice / (d.wingArea * 2.5), 0, 1);
 
     // ---- lifting surfaces
-    let wingLift = 0, wingArea = 0;
+    let wingLift = 0, wingArea = 0, wingQA = 0;
     let maxStall = 0;
     for (let i = 0; i < this.sections.length; i++) {
       const s = this.sections[i];
@@ -579,11 +585,12 @@ export class AircraftSim {
       F.add(fs);
       M.add(_t1.crossVectors(_r, fs));
       M.addScaledVector(s.s, _coef.cm * q * s.area * s.chord);
-      if (!s.isTail && !s.vertical) { wingLift += fs.dot(liftDir) ; wingArea += s.area; }
+      if (!s.isTail && !s.vertical) { wingLift += fs.dot(liftDir) ; wingArea += s.area; wingQA += q * s.area; }
     }
     // downwash at the tail (from mean wing CL), lagged by the transport time
-    if (wingArea > 0 && qDyn > 1) {
-      this.wingCL = wingLift / (qDyn * wingArea);
+    if (wingArea > 0 && wingQA > wingArea) {
+      // CL on the wing's own (slipstream-blown) dynamic pressure, not free stream
+      this.wingCL = wingLift / wingQA;
       const AR = (this.def.span * this.def.span) / this.def.wingArea;
       const eps = clamp((2 * this.wingCL) / (Math.PI * AR) * (0.5 + 0.5 * ge), -0.25, 0.25);
       this.downwash += (eps - this.downwash) * Math.min(1, dt * 8);
@@ -880,6 +887,49 @@ export class AircraftSim {
       if (this.onGearLoad) this.onGearLoad(g, N, -vn);
     }
 
+    // ---- floats and flying-boat hulls: buoyancy, planing drag (with the hump), keel side force
+    this.floatContact = false;
+    for (const f of this.def.floats ?? []) {
+      const part = this.partIndex.get(f.part);
+      if (!part?.attached) continue;
+      const N = 6;
+      const L = Math.hypot(f.to[0] - f.from[0], f.to[1] - f.from[1], f.to[2] - f.from[2]);
+      const hf = f.volume / Math.max(0.1, L * f.width * 0.75); // effective float depth
+      for (let k = 0; k < N; k++) {
+        const t = (k + 0.5) / N;
+        const pb = _t1.set(f.from[0] + (f.to[0] - f.from[0]) * t, f.from[1] + (f.to[1] - f.from[1]) * t, f.from[2] + (f.to[2] - f.from[2]) * t);
+        // the bow rises: forward samples sit a bit higher (rocker)
+        if (t < 0.25) pb.y += (0.25 - t) * hf * 1.2;
+        const pw = this.pointToWorld(pb, _t2);
+        this.env.ground(pw.x, pw.z, _g);
+        if (_g.surface !== 'water') continue;
+        const depth = _g.h - pw.y;
+        if (depth <= 0) continue;
+        this.floatContact = true;
+        inWater++;
+        const sub = Math.min(depth / hf, 1.3);
+        const vC = this.pointVelocity(pb, _t5);
+        const vn = vC.y;
+        // body axes in world
+        const ax = _t4.set(0, 0, -1).applyQuaternion(this.q); ax.y = 0; ax.normalize();
+        const vh = Math.hypot(vC.x, vC.z);
+        const vAlong = vC.x * ax.x + vC.z * ax.z;
+        const vSide = -vC.x * ax.z + vC.z * ax.x; // component across the keel (right of travel)
+        const buoy = 1000 * G0 * (f.volume / N) * sub;
+        // planing lift grows with speed and lets the float ride up on the step
+        const plane = 0.5 * 1000 * vAlong * vAlong * (f.width * L / N) * 0.045 * Math.min(1, sub * 3);
+        const Nn = Math.max(0, buoy + plane - vn * this.mass * 2.2 / N);
+        // resistance: displacement hump around 8–12 m/s, then planing
+        const hump = 0.05 + 0.16 * Math.exp(-(((Math.abs(vAlong) - 10) / 6) ** 2));
+        const Dx = -Math.sign(vAlong) * (buoy * hump + 0.5 * 1000 * vAlong * vAlong * 0.0025 * (f.width * L / N) * Math.min(1, sub * 4));
+        const Ds = -vSide * Math.abs(vSide) * 0.5 * 1000 * (L / N) * hf * sub * 1.1;
+        const fw = _u.set(ax.x * Dx - ax.z * Ds, Nn, ax.z * Dx + ax.x * Ds);
+        if (vh < 0.05) { fw.x = -vC.x * buoy * 0.5; fw.z = -vC.z * buoy * 0.5; }
+        this.applyWorldForce(_t3.set(pw.x, _g.h, pw.z), fw, Fw, Mb);
+        if (this.onContact && -vn > 0.5) this.onContact({ part: f.part, probe: -1, normalSpeed: -vn, tangentSpeed: vh, force: Nn, surface: 'water', point: pw });
+      }
+    }
+
     // ---- airframe contact probes (belly, wingtips, nose, tail, engines)
     for (let i = 0; i < this.probes.length; i++) {
       const pr = this.probes[i];
@@ -888,6 +938,8 @@ export class AircraftSim {
       if (!part || !part.attached) continue;
       const pw = this.pointToWorld(pr.pos, pr.world);
       this.env.ground(pw.x, pw.z, _g);
+      // hull and float bottoms are handled by the float model on water
+      if (_g.surface === 'water' && this.floatParts.has(pr.part)) continue;
       let pen = _g.h - pw.y;
       const n = _t3.set(_g.nx, _g.ny, _g.nz);
       if (this.env.obstacle) {
@@ -1004,7 +1056,8 @@ export class AircraftSim {
     const wW = _t3.copy(this.omega).applyQuaternion(this.q);
     t.turnRate = -wW.y;
     t.slip = clamp(t.ny * 4, -1, 1);
-    t.onGround = this.gear.some((g) => g.onGround) || this.probes.some((p) => p.active);
+    t.onGround = this.gear.some((g) => g.onGround) || this.probes.some((p) => p.active) || this.floatContact;
+    t.onWater = this.floatContact;
     t.stall = stall;
     t.overspeed = t.ias > d.limits.vne * 0.5144 || (!!d.limits.mmo && mach > d.limits.mmo);
     t.fuel = this.fuel.reduce((a, b) => a + b, 0);
