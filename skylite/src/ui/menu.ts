@@ -1,0 +1,211 @@
+// Menus: main menu with the offline download card, free-flight setup and settings.
+import { t, setLang, type TKey } from '../core/i18n';
+import { saveSettings, type Settings } from '../core/settings';
+import type { OfflineManager } from '../offline/offline';
+import { AIRCRAFT_LIST } from '../aircraft';
+import { AIRPORTS, runwayNames } from '../world/airports';
+import type { FlightConfig, SavedFlight, StartKind } from '../game/flight';
+import * as store from '../core/storage';
+
+
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+const mb = (b: number) => (b / 1048576).toFixed(1) + ' MB';
+
+export interface MenuHost {
+  startFlight(cfg: FlightConfig, resume?: SavedFlight): void;
+  applySettings(): void;
+}
+
+export class Menu {
+  root: HTMLDivElement;
+  private lastCfg: FlightConfig;
+  private offUnsub: (() => void) | null = null;
+
+  constructor(parent: HTMLElement, private settings: Settings, private offline: OfflineManager, private host: MenuHost) {
+    this.root = document.createElement('div');
+    this.root.className = 'menu';
+    parent.appendChild(this.root);
+    let saved: FlightConfig | null = null;
+    try { saved = JSON.parse(localStorage.getItem('skylite.lastConfig') ?? 'null'); } catch { /* ignore */ }
+    this.lastCfg = saved ?? { aircraft: 'trainer', airport: 'SKMF', runway: 0, end: 0, start: 'runway', weather: 'clear', hours: 11, fuel: 0.8 };
+  }
+
+  show(): void { this.root.style.display = ''; this.main(); }
+  hide(): void { this.root.style.display = 'none'; this.offUnsub?.(); this.offUnsub = null; }
+
+  private screen(html: string): void {
+    this.offUnsub?.(); this.offUnsub = null;
+    this.root.innerHTML = html;
+    this.root.scrollTop = 0;
+  }
+
+  // ------------------------------------------------------------ main
+  async main(): Promise<void> {
+    const resume = await store.get<SavedFlight>('flight.last').catch(() => undefined);
+    const soon = (k: TKey) => `<button class="tile soon" data-soon="1"><span>${t(k)}</span><small>${t('comingSoon')}</small></button>`;
+    this.screen(`
+      <div class="mhead"><div class="logo">✈︎</div><div><h1>${t('title')}</h1><div class="sub">${t('subtitle')}</div></div></div>
+      <div class="mgrid">
+        <div class="mcol">
+          ${resume ? `<button class="tile primary" data-a="resume"><span>${t('resume')}</span><small>${esc(AIRCRAFT_LIST.find((a) => a.id === resume.cfg.aircraft)?.name ?? '')} · ${new Date(resume.savedAt).toLocaleString()}</small></button>` : ''}
+          <button class="tile ${resume ? '' : 'primary'}" data-a="free"><span>${t('freeFlight')}</span><small>${AIRCRAFT_LIST.length} ${t('aircraft')} · ${AIRPORTS.filter((a) => !a.carrier).length} ${t('airport')}</small></button>
+          ${soon('flightSchool')}${soon('challenges')}${soon('career')}${soon('crashLab')}${soon('daily')}${soon('hangar')}${soon('logbook')}
+          <button class="tile" data-a="settings"><span>${t('settings')}</span></button>
+        </div>
+        <div class="mcol"><div class="card offline" id="offcard"></div></div>
+      </div>
+      <div class="ver">${t('version')} ${__APP_VERSION__}</div>`);
+    this.root.querySelector('[data-a="free"]')!.addEventListener('click', () => this.freeFlight());
+    this.root.querySelector('[data-a="settings"]')!.addEventListener('click', () => this.settingsScreen());
+    this.root.querySelector('[data-a="resume"]')?.addEventListener('click', () => { if (resume) this.host.startFlight(resume.cfg, resume); });
+    for (const b of this.root.querySelectorAll('[data-soon]')) b.addEventListener('click', () => { b.classList.add('shake'); setTimeout(() => b.classList.remove('shake'), 400); });
+    const card = this.root.querySelector<HTMLDivElement>('#offcard')!;
+    const render = () => this.renderOffline(card);
+    this.offline.listeners.add(render);
+    this.offUnsub = () => this.offline.listeners.delete(render);
+    render();
+    this.offline.checkForUpdate();
+  }
+
+  private renderOffline(card: HTMLDivElement): void {
+    const o = this.offline;
+    let body = '';
+    const bar = `<div class="bar"><div style="width:${(o.progress * 100).toFixed(1)}%"></div></div><div class="small">${mb(o.bytesDone)} / ${mb(o.bytesTotal)}</div>`;
+    switch (o.status) {
+      case 'dev': body = `<p>Development build — offline download is available in the deployed app.</p>`; break;
+      case 'unsupported': body = `<p>This browser cannot store the app for offline use.</p>`; break;
+      case 'checking': body = `<p>…</p>`; break;
+      case 'missing':
+        body = `${!o.standalone ? `<p class="hint">${t('offlineNotInstalled')}<br>${t('installHint')}</p>` : ''}
+          <button class="primary" data-a="dl">${t('offlineDownload')}</button>`; break;
+      case 'downloading': body = `<p>${t('offlineDownloading')}</p>${bar}`; break;
+      case 'verifying': body = `<p>${t('offlineVerifying')}</p>${bar}`; break;
+      case 'ready':
+        body = `<p class="ok">✓ ${t('offlineReady')}</p>` +
+          (o.updateReady ? `<p>${t('updateReady')}</p><button data-a="restart">${t('restartNow')}</button>` : ''); break;
+      case 'failed': body = `<p class="err">${t('offlineFailed')}</p><p class="small">${esc(o.error)}</p><button class="primary" data-a="dl">${t('retry')}</button>`; break;
+    }
+    const persist = o.status === 'ready' ? `<p class="small">${o.persisted ? t('persisted') : t('notPersisted')}</p>` : '';
+    card.innerHTML = `<h3>Offline</h3>${body}${persist}`;
+    card.querySelector('[data-a="dl"]')?.addEventListener('click', () => this.offline.download(false));
+    card.querySelector('[data-a="restart"]')?.addEventListener('click', () => location.reload());
+  }
+
+  // ------------------------------------------------------------ free flight
+  freeFlight(): void {
+    const c = { ...this.lastCfg };
+    const airports = AIRPORTS.filter((a) => !a.carrier);
+    const opt = <T extends string | number>(v: T, label: string, cur: T) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${esc(label)}</option>`;
+    const weathers: [string, TKey][] = [['clear', 'wClear'], ['scattered', 'wScattered'], ['overcast', 'wOvercast'], ['rain', 'wRain'], ['storm', 'wStorm'], ['fog', 'wFog'], ['snow', 'wSnow'], ['crosswind', 'wCrosswind']];
+    const times: [number, TKey][] = [[6.3, 'dawn'], [11, 'daytime'], [19.6, 'dusk'], [23, 'night']];
+    const fuels: [number, TKey][] = [[1, 'fuelFull'], [0.5, 'fuelHalf'], [0.25, 'fuelQuarter']];
+    const starts: [StartKind, TKey][] = [['runway', 'startRunway'], ['apron', 'startApron'], ['final', 'startFinal'], ['air', 'startAir']];
+    this.screen(`
+      <div class="mhead"><button class="back" data-a="back">‹ ${t('back')}</button><h2>${t('freeFlight')}</h2></div>
+      <div class="ff">
+        <section><h3>${t('aircraft')}</h3><div class="acgrid">
+          ${AIRCRAFT_LIST.map((a) => `<button class="ac ${a.id === c.aircraft ? 'sel' : ''}" data-ac="${a.id}"><b>${esc(a.name)}</b><small>${esc(a.category)}</small><small>${esc(a.description)}</small></button>`).join('')}
+        </div></section>
+        <section class="opts">
+          <label>${t('airport')}<select id="ap">${airports.map((a) => opt(a.id, `${a.id} — ${a.name}`, c.airport)).join('')}</select></label>
+          <label>${t('runway')}<select id="rw"></select></label>
+          <label>${t('start')}<select id="st">${starts.map(([v, k]) => opt(v, t(k), c.start)).join('')}</select></label>
+          <label>${t('weather')}<select id="wx">${weathers.map(([v, k]) => opt(v, t(k), c.weather)).join('')}</select></label>
+          <label>${t('time')}<select id="tm">${times.map(([v, k]) => opt(v, t(k), c.hours)).join('')}</select></label>
+          <label>${t('fuel')}<select id="fu">${fuels.map(([v, k]) => opt(v, t(k), c.fuel)).join('')}</select></label>
+          <button class="primary big" data-a="fly">${t('fly')}</button>
+        </section>
+      </div>`);
+    const $ = <E extends HTMLElement>(s: string) => this.root.querySelector<E>(s)!;
+    const fillRunways = () => {
+      const ap = AIRPORTS.find((a) => a.id === c.airport) ?? airports[0];
+      const items: string[] = [];
+      ap.runways.forEach((_, i) => { const [a, b] = runwayNames(ap, i); items.push(opt(`${i}:0`, a, `${c.runway}:${c.end}`), opt(`${i}:1`, b, `${c.runway}:${c.end}`)); });
+      $<HTMLSelectElement>('#rw').innerHTML = items.join('');
+      if (c.runway >= ap.runways.length) { c.runway = 0; c.end = 0; }
+    };
+    fillRunways();
+    $('[data-a="back"]').addEventListener('click', () => this.main());
+    for (const b of this.root.querySelectorAll<HTMLButtonElement>('[data-ac]')) b.addEventListener('click', () => {
+      c.aircraft = b.dataset.ac!;
+      for (const x of this.root.querySelectorAll('[data-ac]')) x.classList.toggle('sel', x === b);
+    });
+    $<HTMLSelectElement>('#ap').addEventListener('change', (e) => { c.airport = (e.target as HTMLSelectElement).value; c.runway = 0; c.end = 0; fillRunways(); });
+    $<HTMLSelectElement>('#rw').addEventListener('change', (e) => { const [r, en] = (e.target as HTMLSelectElement).value.split(':').map(Number); c.runway = r; c.end = en as 0 | 1; });
+    $<HTMLSelectElement>('#st').addEventListener('change', (e) => { c.start = (e.target as HTMLSelectElement).value as StartKind; });
+    $<HTMLSelectElement>('#wx').addEventListener('change', (e) => { c.weather = (e.target as HTMLSelectElement).value; });
+    $<HTMLSelectElement>('#tm').addEventListener('change', (e) => { c.hours = Number((e.target as HTMLSelectElement).value); });
+    $<HTMLSelectElement>('#fu').addEventListener('change', (e) => { c.fuel = Number((e.target as HTMLSelectElement).value); });
+    $('[data-a="fly"]').addEventListener('click', () => {
+      this.lastCfg = c;
+      try { localStorage.setItem('skylite.lastConfig', JSON.stringify(c)); } catch { /* ignore */ }
+      this.host.startFlight(c);
+    });
+  }
+
+  // ------------------------------------------------------------ settings
+  settingsScreen(onBack?: () => void): void {
+    const s = this.settings;
+    const sel = (key: keyof Settings, opts: [string, string][]) =>
+      `<select data-k="${key}">${opts.map(([v, l]) => `<option value="${v}" ${String(s[key]) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+    const chk = (key: keyof Settings) => `<input type="checkbox" data-k="${key}" ${s[key] ? 'checked' : ''}>`;
+    const rng = (key: keyof Settings, min: number, max: number, step: number) => `<input type="range" data-k="${key}" min="${min}" max="${max}" step="${step}" value="${s[key]}">`;
+    this.screen(`
+      <div class="mhead"><button class="back" data-a="back">‹ ${t('back')}</button><h2>${t('settings')}</h2></div>
+      <div class="settings">
+        <section><h3>${t('graphicsTitle')}</h3>
+          <label>${t('preset')} ${sel('preset', [['low', t('low')], ['medium', t('medium')], ['high', t('high')], ['ultra', t('ultra')]])}</label>
+          <label>${t('battery')} ${chk('batterySaver')}</label>
+          <label>Dynamic resolution ${chk('dynamicResolution')}</label>
+          <label>${t('debug')} ${chk('showDebug')}</label>
+        </section>
+        <section><h3>${t('controlsTitle')}</h3>
+          <label>${t('assists')} ${sel('assist', [['easy', t('easy')], ['realistic', t('realistic')], ['expert', t('expert')]])}</label>
+          <label>${t('sensitivity')} ${rng('stickSensitivity', 0.5, 1.5, 0.05)}</label>
+          <label>${t('curve')} ${rng('stickExpo', 0, 0.9, 0.05)}</label>
+          <label>${t('leftHanded')} ${chk('leftHanded')}</label>
+          <label>Control size ${rng('controlScale', 0.7, 1.4, 0.05)}</label>
+          <label>${t('tilt')} ${chk('tilt')}</label>
+          <p class="small">${t('layoutEdit')}: ⏸ → ${t('layoutEdit')}</p>
+        </section>
+        <section><h3>${t('displayTitle')}</h3>
+          <label>${t('language')} ${sel('lang', [['en', 'English'], ['de', 'Deutsch']])}</label>
+          <label>${t('units')} ${sel('units', [['aviation', t('aviation')], ['metric', t('metric')]])}</label>
+          <label>${t('hud')} ${sel('hud', [['full', t('full')], ['minimal', t('minimal')], ['off', t('off')]])}</label>
+          <label>${t('colorblind')} ${chk('colorblind')}</label>
+          <label>${t('textSize')} ${rng('textScale', 0.8, 1.6, 0.05)}</label>
+          <label>${t('reducedShake')} ${chk('reducedShake')}</label>
+          <label>${t('volume')} ${rng('volume', 0, 1, 0.05)}</label>
+        </section>
+        <section><h3>${t('dataTitle')}</h3>
+          <button data-a="export">${t('exportSave')}</button>
+          <label class="file">${t('importSave')}<input type="file" accept="application/json,.json" data-a="import"></label>
+          <p class="small" id="dmsg"></p>
+        </section>
+      </div>`);
+    const $ = <E extends HTMLElement>(q: string) => this.root.querySelector<E>(q)!;
+    $('[data-a="back"]').addEventListener('click', () => (onBack ? onBack() : this.main()));
+    for (const el of this.root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-k]')) {
+      el.addEventListener('change', async () => {
+        const k = el.dataset.k as keyof Settings;
+        const rec = s as unknown as Record<string, unknown>;
+        if (el instanceof HTMLInputElement && el.type === 'checkbox') rec[k] = el.checked;
+        else if (el instanceof HTMLInputElement && el.type === 'range') rec[k] = Number(el.value);
+        else rec[k] = el.value;
+        if (k === 'tilt' && s.tilt) {
+          const DOE = (window as unknown as { DeviceOrientationEvent?: { requestPermission?: () => Promise<string> } }).DeviceOrientationEvent;
+          try { if (DOE?.requestPermission && (await DOE.requestPermission()) !== 'granted') { s.tilt = false; (el as HTMLInputElement).checked = false; } } catch { s.tilt = false; (el as HTMLInputElement).checked = false; }
+        }
+        saveSettings(s);
+        if (k === 'lang') { setLang(s); this.settingsScreen(onBack); }
+        this.host.applySettings();
+      });
+    }
+    $('[data-a="export"]').addEventListener('click', () => store.exportSave());
+    $<HTMLInputElement>('[data-a="import"]').addEventListener('change', async (e) => {
+      const f = (e.target as HTMLInputElement).files?.[0];
+      if (!f) return;
+      try { const n = await store.importSave(f); $('#dmsg').textContent = `${t('imported')}: ${n}`; } catch (err) { $('#dmsg').textContent = String(err); }
+    });
+  }
+}

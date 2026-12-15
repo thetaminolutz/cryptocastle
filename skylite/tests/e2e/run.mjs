@@ -1,0 +1,144 @@
+// Browser test at iPad Air landscape size (1180×820, touch). Builds must exist (npm run build).
+// Checks: menus, offline download + verification, airplane-mode reload from the cache,
+// a takeoff with the touch controls, every flight button, cockpit view, pause menu,
+// and that the console stays free of errors.
+import { spawn } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const out = path.join(root, 'test-results');
+mkdirSync(out, { recursive: true });
+const PORT = 4179;
+const BASE = `http://localhost:${PORT}/skylite/`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const results = [];
+const check = (name, ok, info = '') => { results.push({ name, ok, info }); console.log(`${ok ? '✓' : '✗'} ${name}${info ? ' — ' + info : ''}`); };
+
+// serve dist under /skylite/ like GitHub Pages does
+const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--base', '/skylite/'], { cwd: root, stdio: 'pipe', detached: true });
+const stopServer = () => { try { process.kill(-server.pid, 'SIGTERM'); } catch { /* gone */ } };
+process.on('exit', stopServer);
+await new Promise((res, rej) => {
+  const to = setTimeout(() => rej(new Error('preview did not start')), 20000);
+  server.stdout.on('data', (d) => { if (String(d).includes(String(PORT))) { clearTimeout(to); res(); } });
+});
+
+const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist'] });
+const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true, deviceScaleFactor: 1, serviceWorkers: 'allow' });
+const page = await ctx.newPage();
+const errors = [];
+page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+page.on('pageerror', (e) => errors.push(String(e)));
+
+try {
+  await page.goto(BASE);
+  await page.waitForSelector('.menu .tile', { timeout: 20000 });
+  await page.screenshot({ path: path.join(out, '01-menu.png') });
+  check('main menu renders', await page.isVisible('text=Free flight'));
+
+  // ---- offline download
+  const dl = page.locator('[data-a="dl"]');
+  if (await dl.count()) {
+    await dl.click();
+    await page.waitForSelector('.card .ok', { timeout: 60000 });
+    check('offline download verified', (await page.textContent('.card')).includes('Ready for offline flight'));
+    // airplane mode: reload with the network off
+    await sleep(500);
+    await ctx.setOffline(true);
+    await page.reload();
+    await page.waitForSelector('.menu .tile', { timeout: 20000 });
+    await page.waitForSelector('.card .ok', { timeout: 20000 });
+    check('loads offline (airplane mode)', true);
+    await page.screenshot({ path: path.join(out, '02-offline.png') });
+  } else check('offline download button present', false, await page.textContent('.card'));
+
+  // ---- free flight from the runway (still offline)
+  await page.click('[data-a="free"]');
+  await page.selectOption('#ap', 'SKMF');
+  await page.selectOption('#st', 'runway');
+  await page.click('[data-a="fly"]');
+  await page.waitForSelector('.flight', { timeout: 10000 });
+  await page.waitForSelector('.loading', { state: 'detached', timeout: 120000 });
+  check('flight session starts', true);
+  await sleep(1500);
+  await page.screenshot({ path: path.join(out, '03-runway.png') });
+
+  // full throttle with a touch drag on the lever
+  const thr = await page.locator('.throttle').boundingBox();
+  await page.mouse.move(thr.x + thr.width / 2, thr.y + thr.height - 10);
+  await page.mouse.down();
+  await page.mouse.move(thr.x + thr.width / 2, thr.y + 2, { steps: 5 });
+  await page.mouse.up();
+  const tel = () => page.evaluate(() => { const f = window.skylite.flight; const t = f.sim.tel; return { ias: t.ias, agl: t.agl, onGround: t.onGround, thr: f.sim.controls.throttle, t: f.sim.t, rpm: f.sim.engines[0]?.rpm }; });
+  check('throttle lever sets power', (await tel()).thr > 0.9, JSON.stringify(await tel()));
+  // roll, then rotate with the stick at ~55 kt
+  const stick = await page.locator('.stick').boundingBox();
+  const sx = stick.x + stick.width / 2, sy = stick.y + stick.height / 2;
+  let rotated = false;
+  for (let i = 0; i < 90; i++) {
+    const s = await tel();
+    if (!rotated && s.ias > 55 * 0.5144) { rotated = true; await page.mouse.move(sx, sy); await page.mouse.down(); await page.mouse.move(sx, sy + stick.height * 0.22, { steps: 3 }); }
+    if (rotated && s.agl > 60) break;
+    await sleep(500);
+  }
+  await page.mouse.up();
+  const air = await tel();
+  check('takeoff with touch controls', air.agl > 20 && !air.onGround, JSON.stringify(air));
+  await page.screenshot({ path: path.join(out, '04-airborne.png') });
+
+  // every button
+  for (const sel of ['.topbar .btn', '.btnbar .btn']) {
+    const n = await page.locator(sel).count();
+    for (let i = 0; i < n; i++) {
+      const b = page.locator(sel).nth(i);
+      const label = (await b.textContent()).trim();
+      if (label === '⏸' || label === '▦') continue; // tested separately
+      await b.dispatchEvent('pointerdown', { pointerId: 9 + i, isPrimary: true });
+      await sleep(120);
+      await b.dispatchEvent('pointerup', { pointerId: 9 + i, isPrimary: true });
+      await sleep(80);
+    }
+  }
+  check('all flight buttons pressed', true);
+  // cockpit view
+  await page.evaluate(() => window.skylite.flight.cams.setMode('cockpit'));
+  await sleep(800);
+  await page.screenshot({ path: path.join(out, '05-cockpit.png') });
+  // tablet
+  await page.locator('.topbar .btn', { hasText: '▦' }).dispatchEvent('pointerdown');
+  await sleep(600);
+  check('tablet opens', await page.isVisible('.overlay.tablet'));
+  await page.screenshot({ path: path.join(out, '06-tablet.png') });
+  await page.click('.overlay.tablet [data-a="close"]');
+  // pause menu → checklist → back → main menu
+  await page.locator('.topbar .btn', { hasText: '⏸' }).dispatchEvent('pointerdown');
+  await sleep(300);
+  check('pause menu opens', await page.isVisible('.overlay.pause'));
+  await page.click('.overlay [data-a="checklist"]');
+  await sleep(300);
+  await page.screenshot({ path: path.join(out, '07-checklist.png') });
+  await page.click('.overlay [data-a="back"]');
+  await page.click('.overlay [data-a="menu"]');
+  await page.waitForSelector('.menu .tile', { timeout: 10000 });
+  check('back to main menu', await page.isVisible('text=Resume last flight'));
+  // settings screen
+  await page.click('[data-a="settings"]');
+  await sleep(300);
+  await page.screenshot({ path: path.join(out, '08-settings.png') });
+  await page.click('[data-a="back"]');
+} catch (e) {
+  check('run completed', false, String(e));
+  await page.screenshot({ path: path.join(out, 'failure.png') }).catch(() => {});
+}
+const relevant = errors.filter((e) => !/favicon|Failed to load resource.*ERR_INTERNET_DISCONNECTED/.test(e));
+check('no console errors', relevant.length === 0, relevant.slice(0, 5).join(' | '));
+await browser.close();
+stopServer();
+const failed = results.filter((r) => !r.ok);
+console.log(`\n${results.length - failed.length}/${results.length} checks passed. Screenshots in test-results/`);
+process.exit(failed.length ? 1 : 0);

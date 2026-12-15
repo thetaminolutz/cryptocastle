@@ -31,6 +31,8 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,png,svg,webmanifest,woff2}'],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
         navigateFallback: 'index.html',
+        // /skylite/ is a separate app with its own service worker
+        navigateFallbackDenylist: [/\/skylite\//],
         cleanupOutdatedCaches: true
       }
     })
