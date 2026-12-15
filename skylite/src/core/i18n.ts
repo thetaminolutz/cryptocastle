@@ -45,7 +45,16 @@ const EN = {
   lm_wreck: 'The sunken steamer', lm_radarDome: 'The abandoned radar dome', landmarks: 'Hidden landmarks',
   season: 'Season', spring: 'Spring', summer: 'Summer', autumn: 'Autumn', winter: 'Winter', wxDetails: 'Fine-tune weather',
   windDir: 'Wind direction', windSpeed: 'Wind speed', gusts: 'Gusts', turbulence: 'Turbulence', clouds: 'Cloud cover', cloudBase: 'Cloud base',
-  rain: 'Rain', snow: 'Snow', fog: 'Fog', storm: 'Thunderstorm', temperature: 'Temperature', carrierNote: 'Aircraft carrier (fixed-wing deck)'
+  rain: 'Rain', snow: 'Snow', fog: 'Fog', storm: 'Thunderstorm', temperature: 'Temperature', carrierNote: 'Aircraft carrier (fixed-wing deck)',
+  tailhook: 'Hook', photoMode: 'Photo mode', startMission: 'Start', repairs: 'repairs', missionPassed: 'Mission complete', missionFailed: 'Mission failed',
+  best: 'Best', keepFlying: 'Keep flying', nextLesson: 'Next lesson', achievement: 'Achievement', capture: 'Capture', wireCaught: 'Wire caught!',
+  trafficWarn: 'TRAFFIC', oclock: "o'clock", lessons: 'Lessons', balance: 'Balance', base: 'Base', jobBoard: 'Job board', fleet: 'Fleet', buy: 'Buy',
+  owned: 'Owned', rank: 'Rank', ferry: 'Ferry to', noJobs: 'No jobs for your fleet here. Buy an aircraft that fits this field, or ferry to another base.',
+  achievements: 'Achievements', flights: 'Flights', hoursT: 'Hours', landingsT: 'Landings', dailyDone: 'Completed', tab_atc: 'Radio', atcVoiceT: 'Spoken ATC',
+  jobsDone: 'Jobs', payT: 'Pay', distanceT: 'Distance', resultT: 'Result', fromTo: 'Route', noFlights: 'No flights logged yet.', crashT: 'Crash',
+  missionT: 'Mission', freeT: 'Free flight', recent: 'Recent jobs', schoolSub: '12 lessons from taxiing to ILS', challengeSub: 'STOL, carrier, fire, race …',
+  careerSub: 'Charter jobs, money, fleet', dailySub: 'A new challenge every day', logbookSub: 'Flights and achievements', locked: 'Locked', starsT: 'Stars',
+  trafficT: 'Traffic', noRequests: 'No requests available here.', callsign: 'Callsign', elapsed: 'Time'
 };
 type Dict = typeof EN;
 const DE: Dict = {
@@ -92,10 +101,24 @@ const DE: Dict = {
   lm_wreck: 'Der versunkene Dampfer', lm_radarDome: 'Die verlassene Radarkuppel', landmarks: 'Versteckte Sehenswürdigkeiten',
   season: 'Jahreszeit', spring: 'Frühling', summer: 'Sommer', autumn: 'Herbst', winter: 'Winter', wxDetails: 'Wetter fein einstellen',
   windDir: 'Windrichtung', windSpeed: 'Windgeschwindigkeit', gusts: 'Böen', turbulence: 'Turbulenz', clouds: 'Bewölkung', cloudBase: 'Wolkenuntergrenze',
-  rain: 'Regen', snow: 'Schnee', fog: 'Nebel', storm: 'Gewitter', temperature: 'Temperatur', carrierNote: 'Flugzeugträger'
+  rain: 'Regen', snow: 'Schnee', fog: 'Nebel', storm: 'Gewitter', temperature: 'Temperatur', carrierNote: 'Flugzeugträger',
+  tailhook: 'Haken', photoMode: 'Fotomodus', startMission: 'Los geht\'s', repairs: 'Reparatur', missionPassed: 'Mission erfüllt', missionFailed: 'Mission gescheitert',
+  best: 'Bestwert', keepFlying: 'Weiterfliegen', nextLesson: 'Nächste Lektion', achievement: 'Erfolg', capture: 'Aufnehmen', wireCaught: 'Seil gefangen!',
+  trafficWarn: 'VERKEHR', oclock: 'Uhr', lessons: 'Lektionen', balance: 'Kontostand', base: 'Basis', jobBoard: 'Auftragsbörse', fleet: 'Flotte', buy: 'Kaufen',
+  owned: 'Im Besitz', rank: 'Rang', ferry: 'Überführen nach', noJobs: 'Hier gibt es keine Aufträge für deine Flotte. Kaufe ein passendes Flugzeug oder überführe zu einer anderen Basis.',
+  achievements: 'Erfolge', flights: 'Flüge', hoursT: 'Stunden', landingsT: 'Landungen', dailyDone: 'Geschafft', tab_atc: 'Funk', atcVoiceT: 'ATC-Sprachausgabe',
+  jobsDone: 'Aufträge', payT: 'Bezahlung', distanceT: 'Entfernung', resultT: 'Ergebnis', fromTo: 'Strecke', noFlights: 'Noch keine Flüge eingetragen.', crashT: 'Absturz',
+  missionT: 'Mission', freeT: 'Freier Flug', recent: 'Letzte Aufträge', schoolSub: '12 Lektionen vom Rollen bis zum ILS', challengeSub: 'STOL, Träger, Feuer, Rennen …',
+  careerSub: 'Charteraufträge, Geld, Flotte', dailySub: 'Jeden Tag eine neue Aufgabe', logbookSub: 'Flüge und Erfolge', locked: 'Gesperrt', starsT: 'Sterne',
+  trafficT: 'Verkehr', noRequests: 'Hier sind keine Anfragen möglich.', callsign: 'Rufzeichen', elapsed: 'Zeit'
 };
 
 let current: Dict = EN;
 export function setLang(s: Settings): void { current = s.lang === 'de' ? DE : EN; }
 export function t(k: keyof Dict): string { return current[k] ?? EN[k] ?? k; }
 export type TKey = keyof Dict;
+/** current language code */
+export function lang(): 'en' | 'de' { return current === DE ? 'de' : 'en'; }
+/** bilingual inline text (content that lives with its data, e.g. missions) */
+export type Txt = { en: string; de: string };
+export function L(x: Txt | string): string { return typeof x === 'string' ? x : x[lang()]; }

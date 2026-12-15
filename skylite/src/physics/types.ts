@@ -152,6 +152,8 @@ export interface AircraftDef {
   autopilot: boolean;
   autoland?: boolean;
   scooper?: { capacity: number };
+  /** carrier tailhook */
+  tailhook?: boolean;
   sound: { engine: 'piston' | 'turboprop' | 'jet' | 'none'; pitch: number };
   checklist: { title: string; items: string[] }[];
   liveryBase: { body: string; wing: string; tail: string; stripe: string; engine: string };

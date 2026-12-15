@@ -261,3 +261,76 @@ canvas.hud { position: absolute; inset: 0; width: 100%; height: 100%; pointer-ev
 .aprow button { flex: 1; }
 .faillist li label { font-size: 15px; }
 .rnd { display: flex; gap: 10px; align-items: center; }
+
+/* ---------- phase 6: missions, career, logbook, radio, photo mode ---------- */
+.pill { display: inline-block; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); font-size: 14px; }
+.pill.money { color: var(--ok); border-color: rgba(107, 227, 138, 0.4); font-weight: 600; }
+.mhead .sp { flex: 1; }
+.stars span { color: rgba(255, 255, 255, 0.18); font-size: 20px; }
+.stars span.on { color: #ffc400; text-shadow: 0 0 8px rgba(255, 196, 0, 0.5); }
+.stars.big span { font-size: 40px; }
+.mlist { display: flex; flex-direction: column; gap: 8px; }
+.mcard { display: flex; align-items: center; gap: 14px; text-align: left; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); color: var(--text); min-height: 64px; }
+.mcard:active { transform: scale(0.99); }
+.mcard.done { border-color: rgba(255, 196, 0, 0.35); }
+.mcard .num { width: 38px; height: 38px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(79, 179, 255, 0.15); color: var(--accent); font-weight: 700; flex: none; }
+.mcard .mtx { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.mcard .mtx small { color: var(--dim); }
+.mcard .mtx small.meta { color: var(--accent); opacity: 0.8; }
+.mcard .mst { text-align: right; flex: none; }
+.mcard .mst small { color: var(--dim); }
+.card.daily { max-width: 640px; margin: 0 auto; text-align: center; display: flex; flex-direction: column; gap: 8px; align-items: center; }
+.career .row, .overlay .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.fleet { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.fleet .fl { border: 1px solid var(--line); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 4px; background: var(--panel); }
+.fleet .fl.own { border-color: rgba(107, 227, 138, 0.45); }
+.fleet .fl small { color: var(--dim); }
+table.log { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.log td, table.log th { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+table.log .ok { color: var(--ok); } table.log .err { color: var(--err); }
+.totals { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 14px; }
+.totals div { border: 1px solid var(--line); border-radius: 12px; padding: 10px; text-align: center; background: var(--panel); display: flex; flex-direction: column; }
+.totals b { font-size: 24px; } .totals small { color: var(--dim); }
+.ach { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; margin-bottom: 14px; }
+.ach .a { border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; display: grid; grid-template-columns: 32px 1fr; column-gap: 8px; opacity: 0.4; filter: grayscale(1); }
+.ach .a.on { opacity: 1; filter: none; border-color: rgba(255, 196, 0, 0.45); }
+.ach .a span { grid-row: span 2; font-size: 24px; align-self: center; }
+.ach .a small { color: var(--dim); font-size: 12px; }
+
+/* in-flight mission panel */
+.mission { position: absolute; top: calc(var(--sat) + 58px); left: 50%; transform: translateX(-50%); max-width: min(560px, 60vw); background: rgba(8, 14, 22, 0.72); border: 1px solid rgba(255, 196, 0, 0.45); border-radius: 14px; padding: 8px 14px; pointer-events: none; z-index: 4; text-align: center; }
+.mission .mt { color: #ffc400; font-size: 13px; font-weight: 600; } .mission .mt small { color: var(--dim); font-weight: 400; }
+.mission .mo { font-size: 16px; font-weight: 600; } .mission .md { color: var(--dim); font-size: 14px; font-variant-numeric: tabular-nums; }
+.mission .marrow { display: inline-block; margin-right: 8px; color: #ffc400; transform-origin: 50% 50%; }
+.mission .marrow::before { content: ''; }
+.overlay .panel.brief, .overlay .panel.result { max-width: 600px; }
+.panel.brief .cat { color: #ffc400; text-transform: uppercase; font-size: 12px; letter-spacing: 1px; }
+.panel.brief ol.steps { margin: 4px 0; padding-left: 20px; color: var(--dim); }
+.panel.brief ol.steps li { margin: 3px 0; }
+.panel.result { text-align: center; align-items: center; }
+.panel.result.fail h2 { color: var(--err); } .panel.result.ok h2 { color: var(--ok); }
+.panel.result .stars span { font-size: 44px; }
+.panel.result .score { font-size: 40px; font-weight: 700; } .panel.result .score small { font-size: 16px; color: var(--dim); }
+.panel.result table.report { width: 100%; font-size: 14px; } .panel.result table.report td { padding: 3px 6px; text-align: left; } .panel.result table.report td:last-child { text-align: right; color: var(--dim); }
+.panel.result .pay { font-size: 22px; color: var(--ok); margin: 0; }
+
+/* radio ticker & toasts */
+.radio { position: absolute; left: 50%; bottom: calc(var(--sab) + 12px); transform: translateX(-50%) translateY(20px); max-width: 64vw; background: rgba(8, 14, 22, 0.82); border-radius: 12px; padding: 8px 14px; font-size: 15px; opacity: 0; transition: opacity 0.3s, transform 0.3s; pointer-events: none; z-index: 4; }
+.radio.on { opacity: 1; transform: translateX(-50%); }
+.radio b { color: var(--accent); margin-right: 6px; }
+.toast { position: absolute; top: calc(var(--sat) + 120px); right: calc(var(--sar) + 16px); display: flex; gap: 10px; align-items: center; background: rgba(8, 14, 22, 0.9); border: 1px solid rgba(255, 196, 0, 0.6); border-radius: 14px; padding: 10px 14px; z-index: 12; animation: toastIn 0.4s ease-out; }
+.toast .ic { font-size: 28px; } .toast div { display: flex; flex-direction: column; } .toast small { color: #ffc400; font-size: 11px; text-transform: uppercase; }
+@keyframes toastIn { from { transform: translateX(120%); } to { transform: none; } }
+.tablet .atc { grid-template-columns: 1.4fr 1fr; }
+.tablet .atclog { display: flex; flex-direction: column; gap: 6px; max-height: 52vh; overflow-y: auto; }
+.tablet .atclog .msg { padding: 6px 10px; border-radius: 10px; background: rgba(79, 179, 255, 0.12); }
+.tablet .atclog .msg.you { background: rgba(255, 255, 255, 0.06); align-self: flex-end; }
+.tablet .atclog .msg small { display: block; color: var(--accent); font-size: 11px; }
+.tablet .chips.col { flex-direction: column; align-items: stretch; }
+
+/* photo mode */
+.flight.photomode .controls > *, .flight.photomode .hud, .flight.photomode .mission, .flight.photomode .radio { display: none !important; }
+.photobar { position: absolute; left: 50%; bottom: calc(var(--sab) + 14px); transform: translateX(-50%); display: flex; gap: 8px; background: rgba(8, 14, 22, 0.7); padding: 8px; border-radius: 16px; z-index: 11; }
+.photobar button { min-height: 48px; min-width: 52px; }
+.shutter { position: absolute; inset: 0; background: #fff; z-index: 20; animation: shutter 0.35s ease-out forwards; pointer-events: none; }
+@keyframes shutter { from { opacity: 0.85; } to { opacity: 0; } }

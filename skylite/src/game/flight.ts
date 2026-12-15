@@ -36,6 +36,17 @@ import { presetValues, saveSettings, type Settings } from '../core/settings';
 import { t } from '../core/i18n';
 import * as store from '../core/storage';
 import { CrashController, crashLabSpawn, type CrashLabConfig } from './crash';
+import { MissionRun, missionById, nextLesson, recordResult, type MissionCtx, type MissionDef, type MissionResult } from './missions';
+import { activeJob, loadCareer, settleJob } from './career';
+import { addLog, loadLog, loadStats, saveStats, unlock, logTotals } from './logbook';
+import { loadProgress, LESSONS } from './missions';
+import { TrafficSystem } from './traffic';
+import { Atc, type AtcCtx } from './atc';
+import { MissionView } from '../render/missionView';
+import { onCarrierDeck } from '../world/features';
+import { arrestorStep } from './carrier';
+import { runwayAt } from '../world/terrain';
+import { L } from '../core/i18n';
 
 export type StartKind = 'runway' | 'air' | 'final' | 'apron' | 'water';
 
@@ -69,6 +80,10 @@ export interface FlightConfig {
   season?: Season;
   /** fine-tuned weather on top of the preset */
   wx?: Partial<WeatherParams>;
+  /** mission id (flight school, challenge, daily, career job) */
+  mission?: string;
+  /** explicit airborne start: world x/z (m), altitude (m MSL), heading (deg), IAS (kt) */
+  at?: { x: number; z: number; alt: number; hdg: number; ias?: number };
 }
 
 export interface SavedFlight { cfg: FlightConfig; snap: SimSnapshot; hours: number; savedAt: number; weatherTime: number }
@@ -119,6 +134,32 @@ export class FlightSession {
   slowmo = 1;
   onExit: () => void = () => {};
   onOpenSettings: () => void = () => {};
+  /** start another flight (next lesson, retry from the menu) */
+  onStartFlight: (cfg: FlightConfig) => void = () => {};
+
+  // ---- missions, traffic, ATC, photo mode, logbook
+  mission: MissionRun | null = null;
+  missionDef: MissionDef | null = null;
+  missionResult: MissionResult | null = null;
+  private missionEl: HTMLDivElement | null = null;
+  private missionView = new MissionView();
+  private missionShown = -1;
+  private missionEndTimer = 0;
+  private missionSettled = false;
+  private missionCtx!: MissionCtx;
+  traffic: TrafficSystem;
+  atc = new Atc();
+  private atcCtx!: AtcCtx;
+  private radioEl: HTMLDivElement;
+  private radioTimer = 0;
+  private trafficBeep = 0;
+  /** arrestor wire */
+  hooked = false;
+  private hookDist = 0;
+  photo = false;
+  private photoBar: HTMLDivElement | null = null;
+  private captureReq = false;
+  private stats = { startAt: Date.now(), airTime: 0, blockTime: 0, dist: 0, maxAlt: 0, landings: 0, best: null as number | null, from: '', to: '', airborne: false, night: false, logged: false, maxMach: 0 };
 
   private acc = 0;
   prevPos = new THREE.Vector3();
@@ -238,7 +279,8 @@ export class FlightSession {
     this.touch = new TouchControls(this.container, settings);
     this.touch.onAction = (a) => this.action(a);
     this.touch.showScooper(!!this.def.scooper);
-    this.ap.onDisconnect = (why) => { this.hud.flash(`AP ${why}`, 2.5); this.audio.beep(600, 0.6); this.updateLabels(); };
+    this.touch.showHook(!!this.def.tailhook);
+    this.ap.onDisconnect = (why) => { if (why === 'LANDED') this.achieve('autoland'); this.hud.flash(`AP ${why}`, 2.5); this.audio.beep(600, 0.6); this.updateLabels(); };
     this.failures.onFail = () => { this.audio.beep(900, 0.4); };
     {
       // NAV1 pre-tuned: the ILS of the chosen runway end, else the field's VOR
@@ -275,6 +317,35 @@ export class FlightSession {
     this.cams.setMode(this.def.id === 'glider' || cfg.start !== 'apron' ? 'chase' : 'cockpit');
     this.crash = new CrashController(this);
     this.audio.setAircraft(this.sim);
+    // traffic, ATC and the mission
+    this.traffic = new TrafficSystem(Math.floor(Date.now() / 86400000));
+    this.traffic.enabled = !cfg.crashLab;
+    this.worldRoot.add(this.traffic.group, this.missionView.group);
+    this.radioEl = document.createElement('div');
+    this.radioEl.className = 'radio';
+    this.container.appendChild(this.radioEl);
+    const self = this;
+    this.atcCtx = { sim: this.sim, nav: this.nav, get traffic() { return self.traffic; }, get weather() { return self.env.weather.p; }, callsign: (livery.registration || 'Skylite').replace('-', ''), get time() { return self.sim.t; } };
+    this.atc.voice = settings.atcVoice;
+    this.atc.onMessage = (m) => {
+      this.radioEl.innerHTML = `<b>${m.from === 'atc' ? m.station : '✈︎'}</b> ${m.text.replace(/[<>&]/g, '')}`;
+      this.radioEl.classList.add('on');
+      this.radioTimer = Math.min(12, 4 + m.text.length / 18);
+      if (m.from === 'atc') this.audio.beep(1400, 0.05);
+      this.tablet?.refresh();
+    };
+    this.missionCtx = { sim: this.sim, def: this.def, nav: this.nav, failures: this.failures, failTarget: () => this.failTarget(), get crashed() { return self.crash.crashed; }, get hooked() { return self.hooked; } };
+    if (cfg.mission) {
+      this.missionDef = missionById(cfg.mission) ?? null;
+      if (this.missionDef) this.startMission();
+    }
+    this.stats.airborne = !resume && (cfg.start === 'air' || cfg.start === 'final' || !!cfg.at);
+    {
+      const n = this.atc.nearest(this.atcCtx);
+      this.stats.from = n.dist < 4000 ? n.ap.id : '';
+      const st = loadStats();
+      if (!st.aircraft.includes(this.def.id)) { st.aircraft.push(this.def.id); saveStats(st); }
+    }
     this.updateLabels();
     document.addEventListener('visibilitychange', this.visHandler);
     window.addEventListener('pagehide', this.hideHandler);
@@ -302,6 +373,12 @@ export class FlightSession {
     sim.fuel = sim.fuel.map((_, i) => def.tanks[i].capacity * clamp(cfg.fuel, 0.05, 1));
     sim.updateMass();
     if (cfg.crashLab) { crashLabSpawn(sim, cfg.crashLab); sim.updateMass(); this.touch.setThrottle(sim.controls.throttle); return; }
+    if (cfg.at) {
+      const a = cfg.at;
+      this.placeAirborne(a.x, a.alt, a.z, (a.hdg * Math.PI) / 180, false, a.ias);
+      sim.updateMass();
+      return;
+    }
     let start = cfg.start;
     if (!def.engines.length && (start === 'runway' || start === 'apron')) start = 'air'; // gliders: launch in the air (winch/aerotow later)
     const thrX = cx - dir.x * (rw.length / 2 - Math.min(40, rw.length * 0.1)), thrZ = cz - dir.z * (rw.length / 2 - Math.min(40, rw.length * 0.1));
@@ -342,9 +419,19 @@ export class FlightSession {
       const dist = final ? 5000 : 3000;
       const alt = final ? geo.elev + dist * Math.tan((3 * Math.PI) / 180) + 15 : geo.elev + 900;
       const x = thrX - dir.x * dist, z = thrZ - dir.z * dist;
+      this.placeAirborne(x, alt, z, h, final);
+    }
+    sim.updateMass();
+  }
+
+  /** trimmed airborne start (cruise, or on a 3° final with gear and flaps) */
+  private placeAirborne(x: number, alt: number, z: number, h: number, final: boolean, iasKt?: number): void {
+    const sim = this.sim, def = this.def;
+    const dir = { x: Math.sin(h), z: -Math.cos(h) };
+    {
       const s = def.speeds;
       // jets start at 250 kt (the speed limit below 10 000 ft), others near cruise
-      const ias = final ? s.vref * 1.05 : def.engines.length ? (def.engines[0].type === 'jet' ? Math.min(250, s.cruise * 0.9) : s.cruise * 0.9) : s.bestGlide;
+      const ias = iasKt ?? (final ? s.vref * 1.05 : def.engines.length ? (def.engines[0].type === 'jet' ? Math.min(250, s.cruise * 0.9) : s.cruise * 0.9) : s.bestGlide);
       if (final) {
         sim.controls.flapLever = Math.max(0, def.flapDetents.length - 2);
         sim.flap = def.flapDetents[sim.controls.flapLever];
@@ -363,7 +450,6 @@ export class FlightSession {
       sim.controls.throttle = thr; sim.controls.trim = trim; sim.controls.pitch = 0;
       this.touch.setThrottle(thr);
     }
-    sim.updateMass();
   }
 
   private rhoAt(alt: number): number { return 1.225 * Math.pow(1 - 2.2558e-5 * alt, 4.2559); }
@@ -435,6 +521,8 @@ export class FlightSession {
       case 'rewind': this.rewind(10); break;
       case 'tablet': this.toggleTablet(); break;
       case 'scoop': if (def.scooper) { c.scoop = !c.scoop; this.touch.setLatched('scoop', !!c.scoop); this.hud.flash(t(c.scoop ? 'scoopDown' : 'scoopUp'), 1.5); } break;
+      case 'hook': c.tailhook = !c.tailhook; this.touch.setLatched('hook', c.tailhook); this.hud.flash(`${t('tailhook')} ${c.tailhook ? '▼' : '▲'}`, 1.5); break;
+      case 'photo': this.togglePhoto(); break;
       case 'drop': if (def.scooper) { c.drop = !c.drop; this.touch.setLatched('drop', !!c.drop); if (c.drop) this.hud.flash(t('dropping'), 1.5); } break;
     }
     this.updateLabels();
@@ -499,6 +587,7 @@ export class FlightSession {
       <button data-a="replay">${t('watchReplay')}</button>
       <div class="row"><button data-a="r10">⟲ 10 s</button><button data-a="r30">⟲ 30 s</button><button data-a="r60">⟲ 60 s</button></div>
       <button data-a="restart">${t('restart')}</button>
+      <button data-a="photo">📸 ${t('photoMode')}</button>
       <button data-a="checklist">${t('checklist')}</button>
       <button data-a="layout">${t('layoutEdit')}</button>
       <button data-a="settings">${t('settings')}</button>
@@ -511,6 +600,7 @@ export class FlightSession {
       else if (a === 'replay') { this.closeOverlay(); this.paused = false; this.crash.enterReplay(); }
       else if (a === 'r10' || a === 'r30' || a === 'r60') { this.paused = false; this.rewind(Number(a.slice(1))); }
       else if (a === 'checklist') this.showChecklist();
+      else if (a === 'photo') this.togglePhoto(true);
       else if (a === 'layout') this.editLayout();
       else if (a === 'settings') this.onOpenSettings();
       else if (a === 'menu') this.exit();
@@ -545,7 +635,7 @@ export class FlightSession {
     this.overlay = o;
   }
 
-  private toggleTablet(tab?: 'info' | 'map' | 'ap' | 'fail'): void {
+  private toggleTablet(tab?: 'info' | 'map' | 'ap' | 'fail' | 'atc'): void {
     if (this.tablet) { this.closeOverlay(); return; }
     this.closeOverlay();
     const host = {
@@ -553,7 +643,9 @@ export class FlightSession {
       failTarget: () => this.failTarget(),
       engageAp: () => this.engageAp(),
       showChecklist: () => { this.closeOverlay(); this.showChecklist(); },
-      close: () => this.closeOverlay()
+      close: () => this.closeOverlay(),
+      atc: this.atc, atcCtx: this.atcCtx, traffic: () => this.traffic.contacts,
+      setVoice: (on: boolean) => { this.atc.voice = on; this.settings.atcVoice = on; saveSettings(this.settings); }
     };
     this.tablet = new Tablet(this.container, host, tab);
     this.overlay = this.tablet.el;
@@ -572,6 +664,268 @@ export class FlightSession {
     this.updateLabels();
   }
 
+  // ------------------------------------------------------------ missions
+  private startMission(): void {
+    const def = this.missionDef!;
+    this.mission = new MissionRun(def);
+    this.missionResult = null;
+    this.missionShown = -1;
+    this.missionEndTimer = 0;
+    this.missionSettled = false;
+    if (!this.missionEl) {
+      this.missionEl = document.createElement('div');
+      this.missionEl.className = 'mission';
+      this.container.appendChild(this.missionEl);
+    }
+    // training flights are calm: no random failures, fewer surprises
+    this.failures.armRandom(false, this.sim.t);
+    this.mission.onStep = () => { this.audio.beep(1046, 0.08); setTimeout(() => this.audio.beep(1318, 0.12), 90); };
+    this.renderMissionPanel(true);
+  }
+
+  private showBriefing(): void {
+    const d = this.missionDef!;
+    this.paused = true;
+    const steps = this.mission!.steps.filter((s) => !s.hidden).map((s) => `<li>${L(s.text)}</li>`).join('');
+    this.showOverlay(`<div class="panel brief"><div class="cat">${t(d.cat === 'school' ? 'flightSchool' : d.cat === 'challenge' ? 'challenges' : d.cat === 'daily' ? 'daily' : 'career')}</div>
+      <h2>${L(d.title)}</h2><p>${L(d.brief)}</p><ol class="steps">${steps}</ol>
+      <div class="row"><button data-a="menu">${t('menu')}</button><button data-a="go" class="primary">${t('startMission')}</button></div></div>`, (a) => {
+      if (a === 'go') { this.closeOverlay(); this.paused = false; this.audio.start(); }
+      if (a === 'menu') this.exit();
+    });
+  }
+
+  private renderMissionPanel(force = false): void {
+    const m = this.mission, el = this.missionEl;
+    if (!m || !el) return;
+    const step = m.step;
+    if (force || this.missionShown !== m.idx) {
+      this.missionShown = m.idx;
+      const tg = step?.target, nx = m.steps[m.idx + 1]?.target;
+      this.missionView.set(tg, nx);
+    }
+    if (!step) { el.style.display = 'none'; return; }
+    el.style.display = '';
+    const real = m.steps.filter((s) => !s.hidden);
+    const n = real.indexOf(step) + 1;
+    const det = step.detail?.(this.missionCtx) ?? '';
+    let arrow = '';
+    const tg = step.target;
+    if (tg) {
+      const brg = Math.atan2(tg.x - this.sim.pos.x, -(tg.z - this.sim.pos.z));
+      const rel = brg - this.sim.tel.heading;
+      arrow = `<span class="marrow" style="transform:rotate(${rel - Math.PI / 2}rad)">➤</span>`;
+    }
+    const lim = this.missionDef?.timeLimit ? ` · ⏱ ${Math.max(0, Math.ceil((this.missionDef.timeLimit - m.time) / 60))} min` : '';
+    el.innerHTML = `<div class="mt">${L(this.missionDef!.title)} <small>${n}/${real.length}${lim}</small></div><div class="mo">${arrow}${L(step.text)}</div>${det ? `<div class="md">${det}</div>` : ''}`;
+  }
+
+  private updateMission(dt: number): void {
+    const m = this.mission;
+    if (!m) return;
+    m.update(this.missionCtx, dt);
+    if (m.status === 'running') return;
+    if (!this.missionResult) {
+      this.missionResult = m.result();
+      this.renderMissionPanel(true);
+      this.missionView.set(undefined, undefined);
+      this.settleMission();
+      if (m.status === 'failed') { this.hud.flash(`✗ ${m.reason}`, 5); this.audio.beep(330, 0.5); }
+    }
+    // show the result after a moment (a crash shows its own report first)
+    this.missionEndTimer += dt;
+    if (this.missionEndTimer > (m.status === 'passed' ? 1.5 : 2.5) && this.missionEndTimer - dt <= (m.status === 'passed' ? 1.5 : 2.5) && !this.crash.crashed) this.showMissionResult();
+  }
+
+  private settleMission(): void {
+    if (this.missionSettled || !this.missionResult) return;
+    this.missionSettled = true;
+    const r = this.missionResult, d = this.missionDef!;
+    recordResult(r);
+    const job = d.cat === 'job' ? activeJob(d.id) : null;
+    if (job) {
+      const c = loadCareer();
+      const s = settleJob(c, job, r, this.crash.crashed);
+      (r as MissionResult & { pay?: number; repair?: number }).pay = s.pay;
+      (r as MissionResult & { pay?: number; repair?: number }).repair = s.repair;
+      if (c.jobsDone >= 10) this.achieve('career10');
+      if (c.money >= 1_000_000) this.achieve('millionaire');
+    }
+    if (r.passed) {
+      if (d.cat === 'daily') { const st = loadStats(); if (!st.dailies.includes(d.id)) { st.dailies.push(d.id); saveStats(st); } this.achieve('daily'); }
+      if (d.cat === 'challenge' && r.stars >= 3) this.achieve('challenge3');
+      if (d.cat === 'school') {
+        const p = loadProgress();
+        if (LESSONS.every((l) => p[l.id])) this.achieve('school');
+        if (LESSONS.every((l) => (p[l.id]?.stars ?? 0) >= 3)) this.achieve('schoolGold');
+      }
+    }
+  }
+
+  private showMissionResult(): void {
+    const r = this.missionResult!, d = this.missionDef!;
+    const pr = loadProgress()[d.id];
+    const stars = [1, 2, 3].map((i) => `<span class="${i <= r.stars ? 'on' : ''}">★</span>`).join('');
+    const lines = r.lines.map((l) => `<tr><td>${L(l.label)}</td><td>${l.value ?? ''}</td><td>${Math.round(l.points)}/${l.max}</td></tr>`).join('');
+    const pay = (r as MissionResult & { pay?: number; repair?: number });
+    const money = d.cat === 'job' ? `<p class="pay">${pay.pay ? `+${pay.pay.toLocaleString()} ₴` : ''}${pay.repair ? `−${pay.repair.toLocaleString()} ₴ ${t('repairs')}` : ''}</p>` : '';
+    const next = d.cat === 'school' && r.passed ? nextLesson(d.id) : undefined;
+    this.paused = true;
+    this.showOverlay(`<div class="panel result ${r.passed ? 'ok' : 'fail'}"><h2>${r.passed ? t('missionPassed') : t('missionFailed')}</h2><h3>${L(d.title)}</h3>
+      ${r.passed ? `<div class="stars">${stars}</div><div class="score">${r.score} <small>/ 100</small></div>` : `<p>${r.reason}</p>`}
+      ${lines ? `<table class="report">${lines}</table>` : ''}${money}
+      <p class="small">${t('elapsed')}: ${Math.floor(r.time / 60)}:${String(Math.floor(r.time % 60)).padStart(2, '0')}${pr ? ` · ${t('best')}: ${pr.score}` : ''}</p>
+      <div class="row"><button data-a="menu">${t('menu')}</button>${d.cat !== 'job' ? `<button data-a="retry">${t('retry')}</button>` : ''}<button data-a="free">${t('keepFlying')}</button>${next ? `<button data-a="next" class="primary">${t('nextLesson')}</button>` : ''}</div></div>`, (a) => {
+      if (a === 'menu') this.exit();
+      else if (a === 'retry') this.restart();
+      else if (a === 'free') { this.closeOverlay(); this.paused = false; this.mission = null; if (this.missionEl) this.missionEl.style.display = 'none'; }
+      else if (a === 'next' && next) { this.writeLog(); this.onStartFlight(next.cfg); }
+    });
+  }
+
+  achieve(id: string): void {
+    const a = unlock(id);
+    if (!a) return;
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.innerHTML = `<span class="ic">${a.icon}</span><div><small>${t('achievement')}</small><b>${a.name}</b></div>`;
+    this.container.appendChild(el);
+    this.audio.beep(988, 0.1); setTimeout(() => this.audio.beep(1480, 0.2), 120);
+    setTimeout(() => el.remove(), 5000);
+  }
+
+  // ------------------------------------------------------------ photo mode
+  togglePhoto(on = !this.photo): void {
+    this.photo = on;
+    this.container.classList.toggle('photomode', on);
+    if (on) {
+      this.closeOverlay();
+      this.paused = true;
+      if (this.cams.mode === 'cockpit') this.cams.setMode('orbit');
+      const bar = document.createElement('div');
+      bar.className = 'photobar';
+      bar.innerHTML = `<button data-p="cam">🎥 ${t('camera')}</button><button data-p="fovm">−</button><button data-p="fovp">+</button>
+        <button data-p="tm">☀︎ −1h</button><button data-p="tp">☀︎ +1h</button><button data-p="shot" class="primary">📸 ${t('capture')}</button><button data-p="exit">✕</button>`;
+      bar.addEventListener('click', (e) => {
+        const a = (e.target as HTMLElement).closest('button')?.dataset.p;
+        if (a === 'cam') this.cams.cycleExternal();
+        if (a === 'fovm') this.cams.zoom(1.15);
+        if (a === 'fovp') this.cams.zoom(1 / 1.15);
+        if (a === 'tm') this.sky.hours = (this.sky.hours + 23) % 24;
+        if (a === 'tp') this.sky.hours = (this.sky.hours + 1) % 24;
+        if (a === 'shot') this.captureReq = true;
+        if (a === 'exit') this.togglePhoto(false);
+      });
+      this.container.appendChild(bar);
+      this.photoBar = bar;
+    } else {
+      this.photoBar?.remove(); this.photoBar = null;
+      this.paused = false;
+    }
+  }
+
+  /** read the canvas right after rendering (no preserveDrawingBuffer needed) */
+  private capture(): void {
+    const canvas = this.rs.canvas;
+    const name = `skylite-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.jpg`;
+    canvas.toBlob(async (blob) => {
+      if (!blob) { this.hud.flash('Capture failed', 2); return; }
+      const file = new File([blob], name, { type: 'image/jpeg' });
+      const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
+      try {
+        if (nav.canShare?.({ files: [file] })) { await nav.share({ files: [file], title: 'Skylite' }); }
+        else {
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob); a.download = name; a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        }
+      } catch { /* share cancelled */ }
+      this.achieve('photo');
+    }, 'image/jpeg', 0.92);
+    // shutter flash
+    const f = document.createElement('div');
+    f.className = 'shutter';
+    this.container.appendChild(f);
+    setTimeout(() => f.remove(), 350);
+    this.audio.beep(2000, 0.03);
+  }
+
+  // ------------------------------------------------------------ carrier arrestor
+  private arrestor(dt: number): void {
+    const st = { hooked: this.hooked, pulled: this.hookDist };
+    if (arrestorStep(this.sim, st, dt)) { this.hud.flash(t('wireCaught'), 2.5); this.audio.impact(0.5, true); if (this.sim.tel.gs > 0) this.achieve('carrier'); }
+    this.hooked = st.hooked; this.hookDist = st.pulled;
+  }
+
+  /** smoke and flames over an active fire target */
+  private fireFx(dt: number): void {
+    const tg = this.mission?.step?.target;
+    if (!tg || tg.kind !== 'fire' || this.paused) return;
+    const fx = this.crash.fx;
+    const n = Math.floor(dt * 30 + Math.random());
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * tg.r * 0.7;
+      const x = tg.x + Math.cos(a) * r, z = tg.z + Math.sin(a) * r;
+      fx.emit(Math.random() < 0.4 ? 'fire' : Math.random() < 0.5 ? 'blackSmoke' : 'smoke', x, tg.y + 2, z, 0, 3 + Math.random() * 4, 0, 1, false);
+    }
+  }
+
+  // ------------------------------------------------------------ logbook
+  private writeLog(): void {
+    const st = this.stats;
+    if (st.logged || this.cfg.crashLab || (st.airTime < 30 && st.blockTime < 60)) return;
+    st.logged = true;
+    const n = this.atc.nearest(this.atcCtx);
+    const to = st.to || (n.dist < 4000 && this.sim.tel.onGround ? n.ap.id : '');
+    const mr = this.missionResult;
+    addLog({
+      at: st.startAt, aircraft: this.def.id, from: st.from, to, airTime: st.airTime, blockTime: st.blockTime, distKm: st.dist / 1000,
+      maxAltFt: st.maxAlt / 0.3048, landings: st.landings, bestLandingFpm: st.best, night: st.night, weather: this.cfg.weather,
+      result: this.crash.crashed ? 'crash' : this.missionDef ? (mr?.passed ? 'mission' : 'missionFail') : 'ok', mission: this.missionDef ? L(this.missionDef.title) : undefined
+    });
+    if (logTotals(loadLog()).hours >= 10) unlock('hours10');
+  }
+
+  /** per-frame statistics, landings and achievement checks */
+  private trackStats(dt: number): void {
+    const st = this.stats, tel = this.sim.tel;
+    if (this.crash.crashed) return;
+    st.blockTime += dt;
+    if (!tel.onGround) {
+      st.airTime += dt;
+      st.dist += tel.gs * dt;
+      st.maxAlt = Math.max(st.maxAlt, tel.alt);
+      if (!st.airborne && tel.agl > 10) { st.airborne = true; this.achieve('firstFlight'); }
+    }
+    if (tel.mach > 1) this.achieve('supersonic');
+    if (tel.alt > 35000 * 0.3048) this.achieve('highFlyer');
+    if (st.dist > 150000) this.achieve('longHaul');
+    if (this.def.scooper) { const i = this.def.stations.findIndex((s) => s.id === 'water'); if (i >= 0 && this.sim.payload[i] >= Math.min(this.def.scooper.capacity, this.def.stations[i].max) - 50) this.achieve('scooper'); }
+  }
+
+  /** a completed landing (touchdown after flight, rolled to a stop or slow) */
+  private onLanding(sinkMs: number): void {
+    const st = this.stats, p = this.sim.pos, tel = this.sim.tel;
+    st.landings++;
+    const fpm = sinkMs / 0.00508;
+    st.best = st.best === null ? fpm : Math.min(st.best, fpm);
+    if (sinkMs < 3) this.achieve('firstLanding');
+    if (fpm < 60) this.achieve('butter');
+    if (tel.onWater || tel.inWater) this.achieve('water');
+    if (this.sky.state.night > 0.5) { st.night = true; this.achieve('night'); }
+    if (this.env.weather.p.storm > 0.5) this.achieve('storm');
+    const hit = runwayAt(p.x, p.z);
+    const apId = hit?.ap.id ?? (onCarrierDeck(p.x, p.z) ? 'SKCV' : '');
+    if (apId) {
+      st.to = apId;
+      if (apId === 'SKPS') this.achieve('stol');
+      const s = loadStats();
+      if (!s.airports.includes(apId)) { s.airports.push(apId); saveStats(s); }
+      if (s.airports.length >= 10) this.achieve('airports10');
+      if (s.airports.length >= 16) this.achieve('airportsAll');
+    }
+  }
+
   // ------------------------------------------------------------ rewind & save
   rewind(seconds: number): void {
     const target = this.sim.t - seconds;
@@ -586,13 +940,14 @@ export class FlightSession {
     this.prevPos.copy(this.sim.pos); this.prevQ.copy(this.sim.q);
     this.crash.reset(h.t);
     this.ap.disengage();
+    this.hooked = false; this.hookDist = 0;
     this.touch.setThrottle(this.sim.controls.throttle);
     this.hud.flash(`⟲ ${Math.round(seconds)} s`, 1.5);
     this.updateLabels();
   }
 
   async autosave(): Promise<void> {
-    if (!this.ready || this.crash.crashed || this.crash.replay || this.cfg.crashLab || !this.sim.isFinite()) return;
+    if (!this.ready || this.crash.crashed || this.crash.replay || this.cfg.crashLab || this.cfg.mission || !this.sim.isFinite()) return;
     const s: SavedFlight = { cfg: this.cfg, snap: this.sim.snapshot(), hours: this.sky.hours, savedAt: Date.now(), weatherTime: this.env.weather.time };
     try { await store.put('flight.last', JSON.parse(JSON.stringify(s))); } catch { /* storage unavailable */ }
   }
@@ -625,12 +980,16 @@ export class FlightSession {
     this.prevPos.copy(this.sim.pos); this.prevQ.copy(this.sim.q);
     this.touch.setThrottle(this.sim.controls.throttle);
     this.paused = false;
+    this.hooked = false; this.hookDist = 0;
+    this.failures.clearAll(this.failTarget());
+    if (this.missionDef && (this.missionDef.cat !== 'job' || !this.missionSettled)) { this.startMission(); this.showBriefing(); }
     this.updateLabels();
   }
   private initial!: SimSnapshot;
 
   exit(): void {
     this.autosave();
+    this.writeLog();
     this.dispose();
     this.onExit();
   }
@@ -657,6 +1016,7 @@ export class FlightSession {
         this.loadingEl.remove();
         this.initial = sim.snapshot();
         if (this.paused) this.showPauseMenu();
+        else if (this.mission) this.showBriefing();
       } else {
         const lt = this.loadingEl.querySelector('.ltext');
         if (lt) lt.textContent = `${t('loading')} ${this.terrain.pendingCount ? '(' + this.terrain.pendingCount + ')' : ''}`;
@@ -684,6 +1044,7 @@ export class FlightSession {
         if (!apThr) sim.controls.throttle = pi.throttle;
         this.ap.apply(sim, DT, this.nav.update(sim.pos.x, sim.pos.y, sim.pos.z));
         sim.step(DT);
+        if (sim.controls.tailhook) this.arrestor(DT);
         this.crash.afterStep(DT);
         this.acc -= DT; n++;
       }
@@ -767,8 +1128,16 @@ export class FlightSession {
     this.lastDist = dist;
     this.audio.update(sim, inside, _v, closing, { rain: w.p.rain, paused: this.paused || !this.ready, slowmo: this.slowmo });
 
+    // traffic, mission markers, radio ticker
+    this.traffic.update(this.sim.t + (this.ready ? 0 : 0), cw, night);
+    this.missionView.update(this.time);
+    if (this.mission && Math.floor(this.time * 5) !== Math.floor((this.time - dtReal) * 5)) this.renderMissionPanel();
+    this.fireFx(dtReal);
+    if (this.radioTimer > 0) { this.radioTimer -= dtReal; if (this.radioTimer <= 0) this.radioEl.classList.remove('on'); }
+
     // render
     this.rs.renderer.render(this.scene, cam);
+    if (this.captureReq) { this.captureReq = false; this.capture(); }
     if (this.settings.showDebug) this.updateDebug();
   };
 
@@ -782,11 +1151,16 @@ export class FlightSession {
       for (const e of sim.engines) if (e.running || this.starterTimer <= 0) e.starter = false;
       if (sim.engines.every((e) => !e.starter)) { this.starterTimer = 0; this.updateLabels(); }
     } else for (const e of sim.engines) if (e.running && e.starter) e.starter = false;
+    this.updateMission(dt);
+    this.trackStats(dt);
+    if (this.cfg.crashLab && this.crash.crashed) this.achieve('crashLab');
+    this.atc.update(this.atcCtx);
     // touchdown report
     if (!tel.onGround) { this.airborneTime += dt; this.lastVs = tel.vs; }
     else {
       if (this.airborneTime > 3) {
         const sink = Math.max(0, -this.lastVs);
+        if (!this.crash.crashed) this.onLanding(sink);
         const fpm = sink / 0.00508;
         const grade = fpm < 120 ? t('butter') : fpm < 300 ? t('smooth') : fpm < 600 ? t('firm') : t('hard');
         this.hud.flash(`${t('touchdown')}: ${this.settings.units === 'metric' ? sink.toFixed(1) + ' m/s' : Math.round(fpm) + ' fpm'} — ${grade}`, 5);
@@ -814,6 +1188,8 @@ export class FlightSession {
       if (found.includes(lm.id)) continue;
       found.push(lm.id);
       try { localStorage.setItem('skylite.landmarks', JSON.stringify(found)); } catch { /* ignore */ }
+      if (found.length >= 5) this.achieve('landmarks5');
+      if (found.length >= LANDMARKS.length) this.achieve('landmarksAll');
       this.hud.flash(`★ ${t('landmarkFound')}: ${t(('lm_' + lm.id) as Parameters<typeof t>[0])} (${found.length}/${LANDMARKS.length})`, 6);
       this.audio.beep(880, 0.15); setTimeout(() => this.audio.beep(1320, 0.25), 160);
     }
@@ -840,6 +1216,15 @@ export class FlightSession {
       const x = sim.pos.x + sim.vel.x * 20, z = sim.pos.z + sim.vel.z * 20;
       const gh = Math.max(meshHeight(x, z), waterLevel(x, z));
       if (sim.pos.y + sim.vel.y * 20 < gh + 30 && !landingCfg) out.push({ key: 'terrain', text: t('terrain'), level: 'warning' });
+    }
+    // traffic advisory (TCAS-like): converging contact within 40 s
+    if (!tel.onGround) {
+      const th = this.traffic.threat(sim.pos.x, sim.pos.y, sim.pos.z, sim.vel.x, sim.vel.y, sim.vel.z);
+      if (th) {
+        out.push({ key: 'traffic', text: `${t('trafficWarn')} ${th.clock} ${t('oclock')} ${th.dy > 30 ? '▲' : th.dy < -30 ? '▼' : ''}`, level: th.dist < 600 ? 'warning' : 'caution' });
+        this.trafficBeep -= dt;
+        if (this.trafficBeep <= 0) { this.trafficBeep = 6; this.audio.beep(880, 0.15); setTimeout(() => this.audio.beep(880, 0.15), 220); }
+      }
     }
     this.warnBeep -= dt;
     if (out.some((w) => w.key === 'pullup' || w.key === 'terrain' || w.key === 'bank') && this.warnBeep <= 0) { this.warnBeep = 1.1; this.audio.beep(720, 0.35); }
@@ -872,6 +1257,9 @@ export class FlightSession {
     window.removeEventListener('pagehide', this.hideHandler);
     window.removeEventListener('resize', this.resizeHandler);
     this.crash.dispose();
+    this.traffic.dispose();
+    this.missionView.dispose();
+    if (typeof speechSynthesis !== 'undefined') try { speechSynthesis.cancel(); } catch { /* ignore */ }
     this.terrain.dispose_all();
     this.airports.dispose();
     this.detail.dispose();

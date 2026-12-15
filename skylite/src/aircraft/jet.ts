@@ -86,6 +86,7 @@ export const JET: AircraftDef = {
   eye: [0, 0.85, -4.3],
   cockpit: 'glass',
   autopilot: true,
+  tailhook: true,
   sound: { engine: 'jet', pitch: 1.35 },
   checklist: [
     { title: 'Takeoff', items: ['Flaps — DOWN (TO)', 'Afterburner — full throttle', 'Rotate 155 kt, 10–12° pitch', 'Gear — UP before 300 kt'] },

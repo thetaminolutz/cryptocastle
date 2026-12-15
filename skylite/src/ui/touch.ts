@@ -11,7 +11,7 @@ export interface InputState {
   spoiler: number; trimRate: number;
 }
 
-export type InputAction = 'flapsUp' | 'flapsDown' | 'gear' | 'camera' | 'view' | 'pause' | 'hud' | 'engine' | 'parkBrake' | 'spoilerToggle' | 'recenter' | 'debug' | 'lights' | 'autopilot' | 'rewind' | 'tablet' | 'scoop' | 'drop';
+export type InputAction = 'flapsUp' | 'flapsDown' | 'gear' | 'camera' | 'view' | 'pause' | 'hud' | 'engine' | 'parkBrake' | 'spoilerToggle' | 'recenter' | 'debug' | 'lights' | 'autopilot' | 'rewind' | 'tablet' | 'scoop' | 'drop' | 'hook' | 'photo';
 
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
 
@@ -98,6 +98,7 @@ export class TouchControls {
     btn('▼ ' + t('trim'), null, '', (d) => { this.trimHeld = d ? -1 : 0; });
     btn('engine', 'engine');
     for (const a of ['scoop', 'drop'] as const) { const b = btn(a, a, 'scoopbtn'); b.style.display = 'none'; }
+    { const b = btn('tailhook', 'hook', 'hookbtn'); b.style.display = 'none'; }
     const top = this.el('div', 'ctl topbar', this.root, 'top');
     const tbtn = (label: string, action: InputAction) => {
       const b = this.el('button', 'btn small', top);
@@ -166,7 +167,7 @@ export class TouchControls {
     window.addEventListener('keydown', (e) => {
       if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
       this.keys.add(e.code);
-      const map: Record<string, InputAction> = { KeyF: 'flapsDown', KeyR: 'flapsUp', KeyG: 'gear', KeyC: 'camera', KeyV: 'view', KeyP: 'pause', Escape: 'pause', KeyH: 'hud', KeyE: 'engine', KeyK: 'parkBrake', KeyS: 'spoilerToggle', Backquote: 'debug', KeyL: 'lights', KeyA: 'autopilot', Backspace: 'rewind', KeyT: 'tablet', KeyQ: 'scoop', KeyX: 'drop' };
+      const map: Record<string, InputAction> = { KeyF: 'flapsDown', KeyR: 'flapsUp', KeyG: 'gear', KeyC: 'camera', KeyV: 'view', KeyP: 'pause', Escape: 'pause', KeyH: 'hud', KeyE: 'engine', KeyK: 'parkBrake', KeyS: 'spoilerToggle', Backquote: 'debug', KeyL: 'lights', KeyA: 'autopilot', Backspace: 'rewind', KeyT: 'tablet', KeyQ: 'scoop', KeyD: 'drop', KeyJ: 'hook', KeyO: 'photo' };
       if (map[e.code] && !e.repeat) this.onAction(map[e.code]);
     }, { signal: this.ac.signal });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code), { signal: this.ac.signal });
@@ -317,6 +318,9 @@ export class TouchControls {
   showScooper(on: boolean): void {
     for (const a of ['scoop', 'drop']) { const b = this.labels.get(a); if (b) b.style.display = on ? '' : 'none'; }
   }
+
+  /** tailhook button (carrier-capable aircraft) */
+  showHook(on: boolean): void { const b = this.labels.get('hook'); if (b) b.style.display = on ? '' : 'none'; }
 
   /** highlight a latched button */
   setLatched(action: string, on: boolean): void { this.labels.get(action)?.classList.toggle('on', on); }

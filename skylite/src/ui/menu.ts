@@ -9,10 +9,18 @@ import { WEATHER_PRESETS, type WeatherParams } from '../world/weather';
 import { CRASH_PRESETS, type CrashLabConfig, type CrashScenario, type CrashSurface } from '../game/crash';
 import * as store from '../core/storage';
 import { Hangar } from './hangar';
+import { LESSONS, CHALLENGES, dailyChallenge, loadProgress, type MissionDef } from '../game/missions';
+import { loadCareer, jobBoard, jobMission, setActiveJob, buyAircraft, ferry, rankOf, kindName, PRICES, suits } from '../game/career';
+import { loadLog, logTotals, ACHIEVEMENTS, unlocked, loadStats } from '../game/logbook';
+import { AIRCRAFT } from '../aircraft';
+import { L } from '../core/i18n';
 
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 const mb = (b: number) => (b / 1048576).toFixed(1) + ' MB';
+const starCount = (ms: MissionDef[]) => { const p = loadProgress(); return ms.reduce((a, m) => a + (p[m.id]?.stars ?? 0), 0); };
+const starHtml = (n: number) => [1, 2, 3].map((i) => `<span class="${i <= n ? 'on' : ''}">★</span>`).join('');
+const WX_KEYS: Record<string, TKey> = { clear: 'wClear', scattered: 'wScattered', overcast: 'wOvercast', rain: 'wRain', storm: 'wStorm', fog: 'wFog', snow: 'wSnow', crosswind: 'wCrosswind' };
 
 export interface MenuHost {
   startFlight(cfg: FlightConfig, resume?: SavedFlight): void;
@@ -45,14 +53,19 @@ export class Menu {
   // ------------------------------------------------------------ main
   async main(): Promise<void> {
     const resume = await store.get<SavedFlight>('flight.last').catch(() => undefined);
-    const soon = (k: TKey) => `<button class="tile soon" data-soon="1"><span>${t(k)}</span><small>${t('comingSoon')}</small></button>`;
     this.screen(`
       <div class="mhead"><div class="logo">✈︎</div><div><h1>${t('title')}</h1><div class="sub">${t('subtitle')}</div></div></div>
       <div class="mgrid">
         <div class="mcol">
           ${resume ? `<button class="tile primary" data-a="resume"><span>${t('resume')}</span><small>${esc(AIRCRAFT_LIST.find((a) => a.id === resume.cfg.aircraft)?.name ?? '')} · ${new Date(resume.savedAt).toLocaleString()}</small></button>` : ''}
           <button class="tile ${resume ? '' : 'primary'}" data-a="free"><span>${t('freeFlight')}</span><small>${AIRCRAFT_LIST.length} ${t('aircraft')} · ${AIRPORTS.filter((a) => !a.carrier).length} ${t('airport')}</small></button>
-          ${soon('flightSchool')}${soon('challenges')}${soon('career')}<button class="tile" data-a="crashlab"><span>${t('crashLab')}</span><small>${t('scHardLanding')} · ${t('scCartwheel')} · ${t('scDitching')} …</small></button>${soon('daily')}<button class="tile" data-a="hangar"><span>${t('hangar')}</span><small>${t('hangarSub')}</small></button>${soon('logbook')}
+          <button class="tile" data-a="school"><span>${t('flightSchool')}</span><small>${t('schoolSub')} · ${starCount(LESSONS)}/${LESSONS.length * 3} ★</small></button>
+          <button class="tile" data-a="challenges"><span>${t('challenges')}</span><small>${t('challengeSub')} · ${starCount(CHALLENGES)}/${CHALLENGES.length * 3} ★</small></button>
+          <button class="tile" data-a="career"><span>${t('career')}</span><small>${t('careerSub')} · ${loadCareer().money.toLocaleString()} ₴</small></button>
+          <button class="tile" data-a="daily"><span>${t('daily')}</span><small>${esc(L(dailyChallenge().title))}</small></button>
+          <button class="tile" data-a="crashlab"><span>${t('crashLab')}</span><small>${t('scHardLanding')} · ${t('scCartwheel')} · ${t('scDitching')} …</small></button>
+          <button class="tile" data-a="hangar"><span>${t('hangar')}</span><small>${t('hangarSub')}</small></button>
+          <button class="tile" data-a="logbook"><span>${t('logbook')}</span><small>${t('logbookSub')} · ${Object.keys(unlocked()).length}/${ACHIEVEMENTS.length} 🏆</small></button>
           <button class="tile" data-a="settings"><span>${t('settings')}</span></button>
         </div>
         <div class="mcol"><div class="card offline" id="offcard"></div></div>
@@ -62,6 +75,11 @@ export class Menu {
     this.root.querySelector('[data-a="settings"]')!.addEventListener('click', () => this.settingsScreen());
     this.root.querySelector('[data-a="crashlab"]')!.addEventListener('click', () => this.crashLab());
     this.root.querySelector('[data-a="hangar"]')!.addEventListener('click', () => this.hangar());
+    this.root.querySelector('[data-a="school"]')!.addEventListener('click', () => this.missionList('school'));
+    this.root.querySelector('[data-a="challenges"]')!.addEventListener('click', () => this.missionList('challenge'));
+    this.root.querySelector('[data-a="daily"]')!.addEventListener('click', () => this.daily());
+    this.root.querySelector('[data-a="career"]')!.addEventListener('click', () => this.career());
+    this.root.querySelector('[data-a="logbook"]')!.addEventListener('click', () => this.logbook());
     this.root.querySelector('[data-a="resume"]')?.addEventListener('click', () => { if (resume) this.host.startFlight(resume.cfg, resume); });
     for (const b of this.root.querySelectorAll('[data-soon]')) b.addEventListener('click', () => { b.classList.add('shake'); setTimeout(() => b.classList.remove('shake'), 400); });
     const card = this.root.querySelector<HTMLDivElement>('#offcard')!;
@@ -94,6 +112,96 @@ export class Menu {
     card.innerHTML = `<h3>Offline</h3>${body}${persist}`;
     card.querySelector('[data-a="dl"]')?.addEventListener('click', () => this.offline.download(false));
     card.querySelector('[data-a="restart"]')?.addEventListener('click', () => location.reload());
+  }
+
+  // ------------------------------------------------------------ flight school & challenges
+  missionList(cat: 'school' | 'challenge'): void {
+    const list = cat === 'school' ? LESSONS : CHALLENGES;
+    const p = loadProgress();
+    this.screen(`
+      <div class="mhead"><button class="back" data-a="back">‹ ${t('back')}</button><h2>${t(cat === 'school' ? 'flightSchool' : 'challenges')}</h2><span class="sp"></span><span class="pill">${starCount(list)} / ${list.length * 3} ★</span></div>
+      <div class="mlist">${list.map((m, i) => `<button class="mcard ${p[m.id] ? 'done' : ''}" data-m="${m.id}">
+        <div class="num">${cat === 'school' ? i + 1 : '◆'}</div>
+        <div class="mtx"><b>${esc(L(m.title))}</b><small>${esc(L(m.brief))}</small>
+        <small class="meta">${esc(AIRCRAFT[m.cfg.aircraft]?.name ?? '')} · ${esc(AIRPORTS.find((a) => a.id === m.cfg.airport)?.name ?? '')} · ${t(WX_KEYS[m.cfg.weather] ?? 'wClear')}</small></div>
+        <div class="mst"><div class="stars">${starHtml(p[m.id]?.stars ?? 0)}</div>${p[m.id] ? `<small>${p[m.id].score}</small>` : ''}</div></button>`).join('')}</div>`);
+    this.root.querySelector('[data-a="back"]')!.addEventListener('click', () => this.main());
+    for (const b of this.root.querySelectorAll<HTMLElement>('[data-m]')) b.addEventListener('click', () => {
+      const m = list.find((x) => x.id === b.dataset.m)!;
+      this.host.startFlight({ ...m.cfg });
+    });
+  }
+
+  daily(): void {
+    const m = dailyChallenge();
+    const p = loadProgress()[m.id];
+    const st = loadStats();
+    this.screen(`
+      <div class="mhead"><button class="back" data-a="back">‹ ${t('back')}</button><h2>${t('daily')}</h2><span class="sp"></span><span class="pill">${new Date().toLocaleDateString()}</span></div>
+      <div class="card daily"><h2>${esc(L(m.title))}</h2><p>${esc(L(m.brief))}</p>
+        <p class="small">${esc(AIRCRAFT[m.cfg.aircraft].name)} · ${t(WX_KEYS[m.cfg.weather] ?? 'wClear')} · ${String(Math.floor(m.cfg.hours)).padStart(2, '0')}:${String(Math.round((m.cfg.hours % 1) * 60)).padStart(2, '0')}</p>
+        ${p ? `<div class="stars big">${starHtml(p.stars)}</div><p>${t('best')}: <b>${p.score}</b></p>` : ''}
+        <button class="primary big" data-a="go">${t('fly')}</button>
+        <p class="small">${t('dailyDone')}: ${st.dailies.length}</p></div>`);
+    this.root.querySelector('[data-a="back"]')!.addEventListener('click', () => this.main());
+    this.root.querySelector('[data-a="go"]')!.addEventListener('click', () => this.host.startFlight({ ...m.cfg }));
+  }
+
+  // ------------------------------------------------------------ career
+  career(): void {
+    const c = loadCareer();
+    const base = AIRPORTS.find((a) => a.id === c.base)!;
+    const jobs = jobBoard(c);
+    const forSale = Object.keys(PRICES).filter((id) => AIRCRAFT[id] && PRICES[id] > 0);
+    this.screen(`
+      <div class="mhead"><button class="back" data-a="back">‹ ${t('back')}</button><h2>${t('career')}</h2><span class="sp"></span>
+        <span class="pill">${esc(L(rankOf(c)))}</span><span class="pill money">${c.money.toLocaleString()} ₴</span></div>
+      <div class="ff career">
+        <section><h3>${t('jobBoard')} — ${esc(base.name)} (${base.id})</h3>
+          <div class="mlist">${jobs.length ? jobs.map((j, i) => `<button class="mcard" data-job="${i}"><div class="num">✈︎</div><div class="mtx"><b>${esc(kindName(j.kind))} → ${esc(AIRPORTS.find((a) => a.id === j.to)!.name)}</b>
+            <small>${esc(AIRCRAFT[j.aircraft].name)} · ${Math.round(j.distKm)} km · ${t(WX_KEYS[j.weather] ?? 'wClear')}</small></div><div class="mst"><b>${j.pay.toLocaleString()} ₴</b></div></button>`).join('') : `<p>${t('noJobs')}</p>`}</div>
+          <h3>${t('ferry')}</h3><div class="row"><select id="ferry">${AIRPORTS.filter((a) => !a.carrier && a.id !== c.base).map((a) => `<option value="${a.id}">${a.id} — ${esc(a.name)}</option>`).join('')}</select><button data-a="ferry">${t('ferry')}</button></div>
+        </section>
+        <section><h3>${t('fleet')}</h3>
+          <div class="fleet">${forSale.concat(['trainer']).filter((v, i, a) => a.indexOf(v) === i).map((id) => {
+            const own = c.owned.includes(id);
+            return `<div class="fl ${own ? 'own' : ''}"><b>${esc(AIRCRAFT[id].name)}</b><small>${esc(AIRCRAFT[id].category)}${own && !suits(id, base) ? ' · ✗ ' + base.id : ''}</small>
+              ${own ? `<span class="pill">${t('owned')}</span>` : `<button data-buy="${id}" ${c.money < PRICES[id] ? 'disabled' : ''}>${t('buy')} ${PRICES[id].toLocaleString()} ₴</button>`}</div>`;
+          }).join('')}</div>
+          <h3>${t('recent')}</h3><table class="log">${c.history.slice(0, 8).map((h) => `<tr><td>${h.from} → ${h.to}</td><td class="${h.ok ? 'ok' : 'err'}">${h.pay >= 0 ? '+' : ''}${h.pay.toLocaleString()} ₴</td></tr>`).join('')}</table>
+          <p class="small">${t('jobsDone')}: ${c.jobsDone}</p>
+        </section>
+      </div>`);
+    this.root.querySelector('[data-a="back"]')!.addEventListener('click', () => this.main());
+    for (const b of this.root.querySelectorAll<HTMLElement>('[data-job]')) b.addEventListener('click', () => {
+      const j = jobs[Number(b.dataset.job)];
+      setActiveJob(j);
+      this.host.startFlight({ ...jobMission(j).cfg });
+    });
+    for (const b of this.root.querySelectorAll<HTMLElement>('[data-buy]')) b.addEventListener('click', () => { if (buyAircraft(c, b.dataset.buy!)) this.career(); });
+    this.root.querySelector('[data-a="ferry"]')!.addEventListener('click', () => {
+      ferry(c, this.root.querySelector<HTMLSelectElement>('#ferry')!.value);
+      this.career();
+    });
+  }
+
+  // ------------------------------------------------------------ logbook & achievements
+  logbook(): void {
+    const log = loadLog(), tot = logTotals(log), u = unlocked();
+    const ap = (id: string) => id || '—';
+    const dur = (s: number) => `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}`;
+    this.screen(`
+      <div class="mhead"><button class="back" data-a="back">‹ ${t('back')}</button><h2>${t('logbook')}</h2></div>
+      <div class="totals"><div><b>${tot.flights}</b><small>${t('flights')}</small></div><div><b>${tot.hours.toFixed(1)}</b><small>${t('hoursT')}</small></div>
+        <div><b>${tot.landings}</b><small>${t('landingsT')}</small></div><div><b>${Math.round(tot.km).toLocaleString()}</b><small>km</small></div><div><b>${loadStats().airports.length}</b><small>${t('airport')}</small></div></div>
+      <h3>${t('achievements')} (${Object.keys(u).length}/${ACHIEVEMENTS.length})</h3>
+      <div class="ach">${ACHIEVEMENTS.map((a) => `<div class="a ${u[a.id] ? 'on' : ''}"><span>${a.icon}</span><b>${esc(L(a.name))}</b><small>${esc(L(a.desc))}</small></div>`).join('')}</div>
+      <h3>${t('flights')}</h3>
+      ${log.length ? `<table class="log"><tr><th></th><th>${t('aircraft')}</th><th>${t('fromTo')}</th><th>⏱</th><th>km</th><th>ft</th><th>${t('landingsT')}</th><th>${t('resultT')}</th></tr>
+        ${log.slice(0, 60).map((e) => `<tr><td>${new Date(e.at).toLocaleDateString()}</td><td>${esc(AIRCRAFT[e.aircraft]?.name ?? e.aircraft)}</td><td>${ap(e.from)} → ${ap(e.to)}</td><td>${dur(e.airTime)}</td><td>${e.distKm.toFixed(0)}</td>
+          <td>${Math.round(e.maxAltFt).toLocaleString()}</td><td>${e.landings}${e.bestLandingFpm !== null ? ` (${Math.round(e.bestLandingFpm)} fpm)` : ''}</td>
+          <td class="${e.result === 'crash' || e.result === 'missionFail' ? 'err' : 'ok'}">${e.result === 'crash' ? t('crashT') : e.mission ? esc(e.mission) : t('freeT')}</td></tr>`).join('')}</table>` : `<p>${t('noFlights')}</p>`}`);
+    this.root.querySelector('[data-a="back"]')!.addEventListener('click', () => this.main());
   }
 
   // ------------------------------------------------------------ hangar

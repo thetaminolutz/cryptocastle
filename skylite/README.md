@@ -6,6 +6,7 @@ Skylite is a flight simulator that runs in the browser and is built for an iPad 
 - World: 200 × 200 km, generated from a fixed seed and streamed in Web Workers. It has 7 regions and 17 fictional airfields.
 - Aircraft: 10 (trainer, glider, aerobatic, bush plane on wheels/floats/skis, piston twin, amphibian water bomber, airliner with autoland, afterburning jet), hangar and paint shop.
 - Navigation: VOR/DME and ILS at the airfields, GPS direct-to, moving map; autopilot with HDG/NAV/APP/ALT/VS/A-THR and autoland; failures menu.
+- Flight school (12 lessons), 8 challenges, a daily challenge, career with charter jobs, AI traffic, ATC radio, logbook with 27 achievements, photo mode.
 - Crashes: airframe built as a graph of parts with joint strengths; parts break off as Rapier rigid bodies; smoke, fire, dust, sparks, splashes, ground marks; accident report; slow-motion replay; rewind; Crash Lab.
 - Stack: TypeScript, Vite, Three.js (WebGL2), Rapier (WASM) for debris.
 
@@ -56,10 +57,11 @@ Notes:
 | Throttle lever (bottom left) | Stays where you leave it. |
 | Rudder slider (bottom centre) | Springs back to centre. Steers on the ground. |
 | Buttons | Brakes (hold), parking brake, flaps ▲/▼, gear, spoilers, trim ▲/▼ (hold), engine start/stop; Scoop / Drop on the water bomber |
-| Top bar | Pause, 1st/3rd person, camera cycle, HUD, autopilot, rewind 10 s, tablet (map & nav, autopilot panel, info, failures) |
+| Top bar | Pause, 1st/3rd person, camera cycle, HUD, autopilot, rewind 10 s, tablet (map & nav, autopilot panel, radio/ATC, info, failures) |
+| Hook button (jet only) | Tailhook for carrier landings |
 | Drag empty screen | Look around / orbit. Pinch to zoom. |
 | Tap the panel (cockpit view) | Flip the switches |
 
 To move or resize the controls, open **Pause → Edit control layout**. Settings also offer left-handed mode, stick sensitivity and curve, and tilt steering (with calibration).
 
-Keyboard: arrows = stick, Z/X = rudder, PgUp/PgDn = throttle, F/R = flaps, G = gear, B or Space = brakes, Home/End = trim, C = camera, V = 1st/3rd person, A = autopilot, Q = scoop, X = water drop, Backspace = rewind, P/Esc = pause, T = tablet, ` = debug overlay.
+Keyboard: arrows = stick, Z/X = rudder, PgUp/PgDn = throttle, F/R = flaps, G = gear, B or Space = brakes, Home/End = trim, C = camera, V = 1st/3rd person, A = autopilot, Q = scoop, D = water drop, J = tailhook, O = photo mode, Backspace = rewind, P/Esc = pause, T = tablet, ` = debug overlay.

@@ -10,14 +10,18 @@ import { runwayNames } from '../world/airports';
 import { NAVAIDS, type NavSystem } from '../game/nav';
 import { FAILURES, type FailureManager, type FailureTarget } from '../game/failures';
 import type { WorldEnvironment } from '../world/world';
+import type { Atc, AtcCtx } from '../game/atc';
+import type { Contact } from '../game/traffic';
 
 export interface TabletHost {
   sim: AircraftSim; def: AircraftDef; ap: Autopilot; nav: NavSystem; env: WorldEnvironment;
   failures: FailureManager; failTarget(): FailureTarget;
   engageAp(): void; showChecklist(): void; close(): void;
+  atc?: Atc; atcCtx?: AtcCtx; traffic?: () => Contact[];
+  setVoice?(on: boolean): void;
 }
 
-type Tab = 'info' | 'map' | 'ap' | 'fail';
+type Tab = 'info' | 'map' | 'ap' | 'fail' | 'atc';
 const D2R = Math.PI / 180;
 const deg3 = (r: number) => String(Math.round(((r / D2R) % 360 + 360) % 360)).padStart(3, '0');
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
@@ -35,7 +39,7 @@ export class Tablet {
     const o = document.createElement('div');
     o.className = 'overlay tablet';
     o.innerHTML = `<div class="panel tabletpanel">
-      <div class="ttabs">${(['map', 'ap', 'info', 'fail'] as Tab[]).map((k) => `<button data-tab="${k}">${t(('tab_' + k) as TKey)}</button>`).join('')}
+      <div class="ttabs">${(['map', 'ap', 'atc', 'info', 'fail'] as Tab[]).map((k) => `<button data-tab="${k}">${t(('tab_' + k) as TKey)}</button>`).join('')}
         <span class="sp"></span><button data-a="checklist">${t('checklist')}</button><button data-a="close" class="primary">✕</button></div>
       <div class="tbody"></div></div>`;
     parent.appendChild(o);
@@ -51,11 +55,15 @@ export class Tablet {
   private tick(): void {
     this.n++;
     if (this.tab === 'map') this.drawMap();
-    if (this.n % 10 === 0 && this.tab !== 'map' && this.tab !== 'fail') this.renderBody();
+    if (this.n % 10 === 0 && this.tab !== 'map' && this.tab !== 'fail' && this.tab !== 'atc') this.renderBody();
+    if (this.n % 20 === 0 && this.tab === 'atc') this.renderBody();
     if (this.n % 10 === 0 && this.tab === 'map') this.renderNavInfo();
   }
 
   dispose(): void { clearInterval(this.iv); this.el.remove(); }
+
+  /** new radio message: refresh the radio page */
+  refresh(): void { if (this.tab === 'atc') this.renderBody(); }
 
   private show(tab: Tab): void {
     this.tab = tab;
@@ -116,6 +124,17 @@ export class Tablet {
         ${step('vs', [-500, -100, 100, 500], `VS ${Math.round(ap.vs * 196.85)} fpm`)}
         ${step('spd', [-10, -1, 1, 10], `SPD ${Math.round(ap.spd / 0.5144)} kt`)}
         <p class="small">${t(h.def.autoland ? 'apHelpAutoland' : 'apHelp')}</p>` : `<p>${t('noAutopilot')}</p>`;
+      return;
+    }
+    if (this.tab === 'atc') {
+      const a = h.atc, c = h.atcCtx;
+      if (!a || !c) { this.body.innerHTML = ''; return; }
+      const req = a.requests(c);
+      const log = a.log.slice(-14).reverse().map((m) => `<div class="msg ${m.from}"><small>${esc(m.station)}</small>${esc(m.text)}</div>`).join('');
+      this.body.innerHTML = `<div class="cols atc"><div class="atclog">${log || `<p class="small">—</p>`}</div><div>
+        <h3>${t('callsign')}: ${esc(c.callsign)}</h3>
+        <div class="chips col">${req.map((r) => `<button data-atc="${r.id}">${esc(r.label)}</button>`).join('') || `<p class="small">${t('noRequests')}</p>`}</div>
+        <label class="rnd"><input type="checkbox" data-voice="1" ${a.voice ? 'checked' : ''}> ${t('atcVoiceT')}</label></div></div>`;
       return;
     }
     // failures
@@ -188,6 +207,17 @@ export class Tablet {
       g.beginPath(); g.moveTo(x - Math.sin(crs) * L * sc, y + Math.cos(crs) * L * sc); g.lineTo(x + Math.sin(crs) * (n.kind === 'ILS' ? 0 : L) * sc, y - Math.cos(crs) * (n.kind === 'ILS' ? 0 : L) * sc); g.stroke();
       g.setLineDash([]);
     }
+    // traffic
+    for (const c of this.h.traffic?.() ?? []) {
+      const [x, y] = P(c.x, c.z);
+      if (x < 0 || y < 0 || x > w || y > hh) continue;
+      const dy = Math.round((c.y - s.pos.y) / 30.48);
+      g.save(); g.translate(x, y); g.rotate(c.heading);
+      g.fillStyle = Math.abs(dy) < 10 && Math.hypot(c.x - s.pos.x, c.z - s.pos.z) < 3000 ? '#ffb020' : '#8fd3ff';
+      g.beginPath(); g.moveTo(0, -6); g.lineTo(5, 5); g.lineTo(-5, 5); g.closePath(); g.fill();
+      g.restore();
+      g.fillStyle = '#8fd3ff'; g.font = '10px system-ui'; g.fillText(`${dy >= 0 ? '+' : ''}${dy}`, x + 7, y + 4);
+    }
     // aircraft
     const hd = s.tel.heading;
     g.save(); g.translate(w / 2, hh / 2); g.rotate(hd);
@@ -204,6 +234,7 @@ export class Tablet {
     if (!el) return;
     const h = this.h, d = el.dataset, ap = h.ap, s = h.sim;
     if (d.tab) { this.show(d.tab as Tab); return; }
+    if (d.atc && h.atc && h.atcCtx) { h.atc.request(d.atc, h.atcCtx); this.renderBody(); return; }
     if (d.a === 'close') { h.close(); return; }
     if (d.a === 'checklist') { h.showChecklist(); return; }
     if (d.a === 'zin') { this.mapRange = Math.max(5000, this.mapRange / 2); this.drawMap(); return; }
@@ -248,5 +279,6 @@ export class Tablet {
     const h = this.h;
     if (el.dataset.fail) h.failures.set(el.dataset.fail as never, el.checked, h.failTarget());
     if (el.dataset.rnd) h.failures.armRandom(el.checked, h.sim.t);
+    if (el.dataset.voice) h.setVoice?.(el.checked);
   }
 }

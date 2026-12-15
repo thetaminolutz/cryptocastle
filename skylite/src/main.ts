@@ -39,6 +39,7 @@ const host = {
     flight?.dispose();
     flight = new FlightSession(cfg, rs, settings, audio, ui, resume);
     flight.onExit = () => { flight = null; canvas.style.visibility = 'hidden'; menu.show(); };
+    flight.onStartFlight = (c) => host.startFlight(c);
     flight.onOpenSettings = () => {
       const f = flight;
       menu.root.style.display = '';

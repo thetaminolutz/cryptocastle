@@ -225,6 +225,78 @@ try {
   await page.tap('[data-a="close"]');
   await page.evaluate(() => window.skylite.flight.exit());
   await page.waitForSelector('.menu .tile', { timeout: 10000 });
+
+  // ---- phase 6: flight school, challenges, career, daily, ATC, traffic, photo mode, logbook
+  await page.tap('[data-a="school"]');
+  check('flight school lists 12 lessons', (await page.$$('.mcard')).length === 12);
+  await page.screenshot({ path: path.join(out, '19-school.png') });
+  await page.tap('[data-m="school.landing"]');
+  await page.waitForFunction(() => window.skylite.flight?.ready, null, { timeout: 60000 });
+  await page.waitForSelector('.panel.brief', { timeout: 5000 });
+  check('lesson briefing shown and paused', await page.evaluate(() => window.skylite.flight.paused));
+  await page.screenshot({ path: path.join(out, '20-briefing.png') });
+  await page.tap('.panel.brief [data-a="go"]');
+  await sleep(1500);
+  check('mission panel shows the objective', (await page.textContent('.mission .mo')).length > 3);
+  // fly the approach with the stick centred: the trainer is trimmed on a 3° path; force a gentle touchdown by script
+  const lres = await page.evaluate(async () => {
+    const f = window.skylite.flight;
+    return { status: f.mission.status, step: f.mission.idx, airborne: !f.sim.tel.onGround };
+  });
+  check('landing lesson running on final', lres.status === 'running' && lres.airborne, JSON.stringify(lres));
+  // ATC radio tab and a clearance
+  await page.locator('.topbar .btn', { hasText: '▦' }).dispatchEvent('pointerdown');
+  await sleep(300);
+  await page.tap('[data-tab="atc"]');
+  await page.tap('[data-atc="final"]');
+  await sleep(1500);
+  check('ATC answers with a landing clearance', await page.evaluate(() => window.skylite.flight.atc.log.some((m) => m.from === 'atc' && /cleared to land|Landung frei/.test(m.text))));
+  await page.screenshot({ path: path.join(out, '21-atc.png') });
+  await page.tap('[data-a="close"]');
+  check('AI traffic around the airfield', await page.evaluate(() => window.skylite.flight.traffic.contacts.length > 4));
+  // photo mode
+  await page.keyboard.press('KeyO');
+  await sleep(600);
+  check('photo mode hides the controls', await page.evaluate(() => getComputedStyle(document.querySelector('.controls .stick')).display === 'none'));
+  await page.screenshot({ path: path.join(out, '22-photo.png') });
+  await page.keyboard.press('KeyO');
+  // force-complete the mission: result overlay with stars, saved progress
+  await page.evaluate(() => { const f = window.skylite.flight; f.mission.idx = f.mission.steps.length; });
+  await page.waitForSelector('.panel.result', { timeout: 6000 });
+  check('mission result shows stars', (await page.$$('.panel.result .stars span.on')).length >= 1);
+  check('progress saved', await page.evaluate(() => !!JSON.parse(localStorage.getItem('skylite.progress') || '{}')['school.landing']));
+  await page.screenshot({ path: path.join(out, '23-result.png') });
+  await page.tap('.panel.result [data-a="menu"]');
+  await page.waitForSelector('.menu .tile', { timeout: 10000 });
+  // career job board
+  await page.tap('[data-a="career"]');
+  check('career shows a job board', (await page.$$('[data-job]')).length > 0);
+  await page.screenshot({ path: path.join(out, '24-career.png') });
+  await page.tap('[data-job="0"]');
+  await page.waitForFunction(() => window.skylite.flight?.ready, null, { timeout: 60000 });
+  check('career job starts as a mission', await page.evaluate(() => window.skylite.flight.missionDef?.cat === 'job'));
+  await page.evaluate(() => window.skylite.flight.exit());
+  await page.waitForSelector('.menu .tile', { timeout: 10000 });
+  // challenge: carrier with the tailhook button
+  await page.tap('[data-a="challenges"]');
+  await page.tap('[data-m="ch.carrier"]');
+  await page.waitForFunction(() => window.skylite.flight?.ready, null, { timeout: 60000 });
+  await page.tap('.panel.brief [data-a="go"]');
+  check('tailhook button for the jet', await page.isVisible('.btn.hookbtn'));
+  await page.locator('.btn.hookbtn').dispatchEvent('pointerdown');
+  await page.locator('.btn.hookbtn').dispatchEvent('pointerup');
+  await sleep(300);
+  check('hook lowered completes the first step', await page.evaluate(() => window.skylite.flight.sim.controls.tailhook && window.skylite.flight.mission.idx === 1));
+  await page.screenshot({ path: path.join(out, '25-carrier-challenge.png') });
+  await page.evaluate(() => window.skylite.flight.exit());
+  await page.waitForSelector('.menu .tile', { timeout: 10000 });
+  await page.tap('[data-a="logbook"]');
+  check('logbook and achievements page', (await page.$$('.ach .a')).length >= 20);
+  await page.screenshot({ path: path.join(out, '26-logbook.png') });
+  await page.tap('[data-a="back"]');
+  await page.tap('[data-a="daily"]');
+  check('daily challenge card', await page.isVisible('.card.daily [data-a="go"]'));
+  await page.tap('[data-a="back"]');
 } catch (e) {
   check('run completed', false, String(e));
   await page.screenshot({ path: path.join(out, 'failure.png') }).catch(() => {});
