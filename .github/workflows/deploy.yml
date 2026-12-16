@@ -1,4 +1,5 @@
-# Builds the game and publishes dist/ to GitHub Pages on every push to main.
+# Builds Duskmere (site root) and Skylite (/skylite/) and publishes both to GitHub Pages
+# on every push to main.
 # One-time setup: repo Settings → Pages → Source: "GitHub Actions".
 name: Deploy to GitHub Pages
 on:
@@ -21,8 +22,20 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            skylite/package-lock.json
+      # Duskmere (root of the site)
       - run: npm ci
       - run: npm run build
+      # Skylite flight simulator (served from /skylite/)
+      - run: npm ci
+        working-directory: skylite
+      - run: npm test
+        working-directory: skylite
+      - run: npm run build
+        working-directory: skylite
+      - run: cp -r skylite/dist dist/skylite
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
