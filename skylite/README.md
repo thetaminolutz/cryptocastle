@@ -4,7 +4,7 @@ Skylite is a flight simulator that runs in the browser and is built for an iPad 
 
 - Physics: custom 6-DOF blade-element flight model at a fixed 120 Hz, with an ISA atmosphere, propeller blade elements, ground effect, stalls and spins, and gear suspension with tyre friction.
 - World: 200 × 200 km, generated from a fixed seed and streamed in Web Workers. It has 7 regions and 17 fictional airfields.
-- Aircraft: 10 (trainer, glider, aerobatic, bush plane on wheels/floats/skis, piston twin, amphibian water bomber, airliner with autoland, afterburning jet), hangar and paint shop.
+- Aircraft: 10 (trainer, glider with winch launch, aerobatic, bush plane on wheels/floats/skis, piston twin, amphibian water bomber, airliner with autoland, afterburning jet), hangar and paint shop.
 - Navigation: VOR/DME and ILS at the airfields, GPS direct-to, moving map; autopilot with HDG/NAV/APP/ALT/VS/A-THR and autoland; failures menu.
 - Flight school (12 lessons), 8 challenges, a daily challenge, career with charter jobs, AI traffic, ATC radio, logbook with 27 achievements, photo mode.
 - Crashes: airframe built as a graph of parts with joint strengths; parts break off as Rapier rigid bodies; smoke, fire, dust, sparks, splashes, ground marks; accident report; slow-motion replay; rewind; Crash Lab.
@@ -67,4 +67,4 @@ Notes:
 
 To move or resize the controls, open **Pause → Edit control layout**. Settings also offer left-handed mode, stick sensitivity and curve, and tilt steering (with calibration).
 
-Keyboard: arrows = stick, Z/X = rudder, PgUp/PgDn = throttle, F/R = flaps, G = gear, B or Space = brakes, Home/End = trim, C = camera, V = 1st/3rd person, A = autopilot, Q = scoop, D = water drop, J = tailhook, O = photo mode, Backspace = rewind, P/Esc = pause, T = tablet, ` = debug overlay.
+Keyboard: arrows = stick, Z/X = rudder, PgUp/PgDn = throttle, F/R = flaps, G = gear, B or Space = brakes, Home/End = trim, C = camera, V = 1st/3rd person, A = autopilot, Q = scoop, D = water drop, J = tailhook / glider winch release, O = photo mode, Backspace = rewind, P/Esc = pause, T = tablet, ` = debug overlay.

@@ -297,6 +297,42 @@ try {
   await page.tap('[data-a="daily"]');
   check('daily challenge card', await page.isVisible('.card.daily [data-a="go"]'));
   await page.tap('[data-a="back"]');
+
+  // ---- after phase 7: glider winch launch, mid-air collision with AI traffic
+  await page.evaluate(() => window.skylite.start({ aircraft: 'glider', airport: 'SKMF', runway: 0, end: 0, start: 'runway', weather: 'clear', hours: 11, fuel: 1 }));
+  await page.waitForFunction(() => window.skylite.flight?.ready, null, { timeout: 60000 });
+  check('glider starts on the ground on the winch', await page.evaluate(() => window.skylite.flight.winch?.attached && window.skylite.flight.sim.tel.onGround));
+  check('release button for the winch', await page.isVisible('.btn.hookbtn'));
+  await page.waitForFunction(() => window.skylite.flight.sim.tel.gs > 15, null, { timeout: 30000 }).catch(() => {});
+  await sleep(1500);
+  const wl = await page.evaluate(() => ({ gs: window.skylite.flight.sim.tel.gs, T: window.skylite.flight.winch.tension, crashed: window.skylite.flight.crash.crashed }));
+  check('winch accelerates the glider', wl.gs > 15 && wl.T > 0 && !wl.crashed, `gs=${wl.gs.toFixed(1)} T=${wl.T.toFixed(0)}`);
+  await page.screenshot({ path: path.join(out, '27-winch.png') });
+  await page.locator('.btn.hookbtn').dispatchEvent('pointerdown');
+  await page.locator('.btn.hookbtn').dispatchEvent('pointerup');
+  await sleep(300);
+  check('release button drops the cable', await page.evaluate(() => !window.skylite.flight.winch.attached && window.skylite.flight.winch.reason === 'pilot'));
+  await page.evaluate(() => window.skylite.flight.exit());
+  await page.waitForSelector('.menu .tile', { timeout: 10000 });
+  await page.evaluate(() => window.skylite.start({ aircraft: 'trainer', airport: 'SKLI', runway: 0, end: 0, start: 'air', weather: 'clear', hours: 12, fuel: 0.8 }));
+  await page.waitForFunction(() => window.skylite.flight?.ready, null, { timeout: 60000 });
+  await sleep(1000);
+  await page.evaluate(() => {
+    const f = window.skylite.flight, c = f.traffic.contacts.find((x) => x.leg === 'route');
+    const v = Math.hypot(c.vx, c.vy, c.vz), dx = c.vx / v, dy = c.vy / v, dz = c.vz / v;
+    f.sim.pos.set(c.x + dx * 40, c.y + dy * 40, c.z + dz * 40);
+    f.sim.vel.set(-dx * 55, -dy * 55, -dz * 55);
+  });
+  await page.waitForFunction(() => window.skylite.flight.crash.dm.collision, null, { timeout: 5000 }).catch(() => {});
+  const mid = await page.evaluate(() => ({ who: window.skylite.flight.crash.dm.collision, lost: window.skylite.flight.sim.parts.filter((p) => !p.attached).length, cause: window.skylite.flight.crash.dm.summary().cause }));
+  check('mid-air collision with AI traffic', !!mid.who && mid.lost > 0 && mid.cause.startsWith('Mid-air'), `${mid.cause}, parts lost ${mid.lost}`);
+  await sleep(1200);
+  await page.screenshot({ path: path.join(out, '28-midair.png') });
+  await page.evaluate(() => window.skylite.flight.rewind(10));
+  await sleep(500);
+  check('rewind undoes the collision', await page.evaluate(() => !window.skylite.flight.crash.dm.collision && window.skylite.flight.sim.parts.every((p) => p.attached)));
+  await page.evaluate(() => window.skylite.flight.exit());
+  await page.waitForSelector('.menu .tile', { timeout: 10000 });
 } catch (e) {
   check('run completed', false, String(e));
   await page.screenshot({ path: path.join(out, 'failure.png') }).catch(() => {});

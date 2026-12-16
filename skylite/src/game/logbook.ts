@@ -39,6 +39,7 @@ export const ACHIEVEMENTS: { id: string; icon: string; name: Txt; desc: Txt }[] 
   { id: 'firstFlight', icon: '🛫', name: tx('Wheels up', 'Räder hoch'), desc: tx('Take off for the first time', 'Zum ersten Mal abheben') },
   { id: 'firstLanding', icon: '🛬', name: tx('Back on earth', 'Wieder am Boden'), desc: tx('Land safely', 'Sicher landen') },
   { id: 'butter', icon: '🧈', name: tx('Butter', 'Butterweich'), desc: tx('Touch down at less than 60 ft/min', 'Mit weniger als 60 ft/min aufsetzen') },
+  { id: 'winch', icon: '🪁', name: tx('On the wire', 'Am Seil'), desc: tx('Winch-launch a glider above 300 m', 'Mit der Winde ein Segelflugzeug über 300 m bringen') },
   { id: 'carrier', icon: '⚓', name: tx('Trap', 'Gefangen'), desc: tx('Catch a wire on the carrier', 'Auf dem Träger ein Fangseil erwischen') },
   { id: 'water', icon: '🌊', name: tx('Splashdown', 'Wasserung'), desc: tx('Land on water (on purpose)', 'Auf dem Wasser landen (mit Absicht)') },
   { id: 'stol', icon: '📮', name: tx('Postage stamp', 'Briefmarke'), desc: tx('Land on the 120 m strip', 'Auf der 120-m-Piste landen') },

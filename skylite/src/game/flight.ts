@@ -40,11 +40,12 @@ import { MissionRun, missionById, nextLesson, recordResult, type MissionCtx, typ
 import { activeJob, loadCareer, settleJob } from './career';
 import { addLog, loadLog, loadStats, saveStats, unlock, logTotals } from './logbook';
 import { loadProgress, LESSONS } from './missions';
-import { TrafficSystem } from './traffic';
+import { TrafficSystem, type Contact } from './traffic';
 import { Atc, type AtcCtx } from './atc';
 import { MissionView } from '../render/missionView';
 import { onCarrierDeck } from '../world/features';
 import { arrestorStep } from './carrier';
+import { winchRelease, winchRewind, winchSetup, winchStep, type WinchState } from './winch';
 import { runwayAt } from '../world/terrain';
 import { L } from '../core/i18n';
 
@@ -93,6 +94,8 @@ const KT = 0.514444;
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
 
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _c = new THREE.Color();
+
+const _cab = new THREE.Vector3(), _v3 = new THREE.Vector3(), _qc = new THREE.Quaternion();
 
 export class FlightSession {
   cfg: FlightConfig;
@@ -153,6 +156,10 @@ export class FlightSession {
   private radioEl: HTMLDivElement;
   private radioTimer = 0;
   private trafficBeep = 0;
+  /** glider winch launch */
+  winch: WinchState | null = null;
+  private cable: THREE.Line | null = null;
+  private winchMesh: THREE.Mesh | null = null;
   /** arrestor wire */
   hooked = false;
   private hookDist = 0;
@@ -310,6 +317,7 @@ export class FlightSession {
       this.touch.setThrottle(this.sim.controls.throttle);
       this.paused = true;
     } else this.spawn();
+    if (this.winch) { this.touch.setLabel('hook', t('release')); this.touch.showHook(true); this.hud.flash(t('winchWait').replace(/ —.*/, ''), 3); }
     this.prevPos.copy(this.sim.pos); this.prevQ.copy(this.sim.q);
     this.curPos.copy(this.sim.pos); this.curQ.copy(this.sim.q);
     this.sim.datumWorld(this.datumWorld);
@@ -321,6 +329,11 @@ export class FlightSession {
     this.traffic = new TrafficSystem(Math.floor(Date.now() / 86400000));
     this.traffic.enabled = !cfg.crashLab;
     this.worldRoot.add(this.traffic.group, this.missionView.group);
+    this.traffic.onWreckImpact = (x, y, z) => {
+      this.crash.fx.explosion(x, y, z, 4e6);
+      const d = Math.hypot(x - this.sim.pos.x, y - this.sim.pos.y, z - this.sim.pos.z);
+      if (d < 4000) this.audio.boom(Math.max(0.1, 1 - d / 4000));
+    };
     this.radioEl = document.createElement('div');
     this.radioEl.className = 'radio';
     this.container.appendChild(this.radioEl);
@@ -380,8 +393,15 @@ export class FlightSession {
       return;
     }
     let start = cfg.start;
-    if (!def.engines.length && (start === 'runway' || start === 'apron')) start = 'air'; // gliders: launch in the air (winch/aerotow later)
     const thrX = cx - dir.x * (rw.length / 2 - Math.min(40, rw.length * 0.1)), thrZ = cz - dir.z * (rw.length / 2 - Math.min(40, rw.length * 0.1));
+    if (!def.engines.length && (start === 'runway' || start === 'apron')) {
+      // gliders: winch launch from the threshold; the winch stands ~1.1 km ahead
+      sim.placeOnGround(thrX, thrZ, h);
+      sim.updateMass();
+      this.winch = winchSetup(sim, h, geo.elev, Math.max(800, Math.min(1200, rw.length * 0.8 + 400)));
+      this.winch.t0 = sim.t + 3;
+      return;
+    }
     if (start === 'water' && !canFloat(def)) start = 'runway';
     if (start === 'water') {
       const w = findWaterSpot(ap.x + (ap.id === 'SKCV' ? 3000 : 0), ap.z, 90000);
@@ -521,7 +541,8 @@ export class FlightSession {
       case 'rewind': this.rewind(10); break;
       case 'tablet': this.toggleTablet(); break;
       case 'scoop': if (def.scooper) { c.scoop = !c.scoop; this.touch.setLatched('scoop', !!c.scoop); this.hud.flash(t(c.scoop ? 'scoopDown' : 'scoopUp'), 1.5); } break;
-      case 'hook': c.tailhook = !c.tailhook; this.touch.setLatched('hook', c.tailhook); this.hud.flash(`${t('tailhook')} ${c.tailhook ? '▼' : '▲'}`, 1.5); break;
+      case 'hook': if (this.winch?.attached) { winchRelease(this.sim, this.winch, 'pilot'); this.onWinchRelease(); break; }
+        c.tailhook = !c.tailhook; this.touch.setLatched('hook', c.tailhook); this.hud.flash(`${t('tailhook')} ${c.tailhook ? '▼' : '▲'}`, 1.5); break;
       case 'photo': this.togglePhoto(); break;
       case 'drop': if (def.scooper) { c.drop = !c.drop; this.touch.setLatched('drop', !!c.drop); if (c.drop) this.hud.flash(t('dropping'), 1.5); } break;
     }
@@ -927,6 +948,70 @@ export class FlightSession {
   }
 
   // ------------------------------------------------------------ rewind & save
+  // ------------------------------------------------------------ mid-air collision
+  private midAir(c: Contact): void {
+    const sim = this.sim, dm = this.crash.dm;
+    dm.collision = c.callsign;
+    const cv = _v2.set(c.vx, c.vy, c.vz);
+    const relSpeed = cv.distanceTo(sim.vel);
+    // where on our airframe: the contact's position in body axes, clamped to the span
+    const qi = _qc.copy(sim.q).invert();
+    const pt = _v.set(c.x - sim.pos.x, c.y - sim.pos.y, c.z - sim.pos.z).applyQuaternion(qi);
+    pt.x = Math.max(-this.span / 2, Math.min(this.span / 2, pt.x));
+    pt.y = Math.max(-1, Math.min(1.5, pt.y));
+    pt.z = Math.max(-this.len / 2, Math.min(this.len / 2, pt.z));
+    pt.add(sim.cg);
+    const cands = sim.parts.filter((p) => p.attached && p.def.parent && (p.def.kind === 'wing' || p.def.kind === 'tail' || p.def.kind === 'fuselage' || p.def.kind === 'engine'));
+    const d2 = (p: typeof cands[number]) => (p.def.com[0] - pt.x) ** 2 + (p.def.com[1] - pt.y) ** 2 + (p.def.com[2] - pt.z) ** 2;
+    cands.sort((a, b) => d2(a) - d2(b));
+    const n = relSpeed > 60 ? 2 : 1;
+    for (const p of cands.slice(0, n)) { p.damage = 1; dm.detach(p, 'collision'); }
+    // momentum exchange (the other aircraft's mass by type)
+    const mo = ({ airliner: 60000, twin: 5000, trainer: 1100, bush: 1600 } as Record<string, number>)[c.type] ?? 1500;
+    const k = (mo / (mo + sim.mass)) * 0.5;
+    const vOther = _v3.copy(cv);
+    sim.vel.lerp(cv, k);
+    sim.omega.z += (pt.x > sim.cg.x ? -1 : 1) * Math.min(3, relSpeed / 25);
+    sim.omega.x += (Math.random() - 0.5) * Math.min(2, relSpeed / 40);
+    this.traffic.wreck(c.id, sim.t, vOther.x * 0.6 + sim.vel.x * 0.2, vOther.y * 0.6 - 5, vOther.z * 0.6 + sim.vel.z * 0.2);
+    this.crash.fx.explosion(c.x, c.y, c.z, 0.5 * Math.min(sim.mass, mo) * relSpeed * relSpeed);
+    this.audio.boom(1);
+    this.hud.flash(`${t('midAir')} ${c.callsign}`, 4);
+  }
+
+  // ------------------------------------------------------------ winch launch
+  private onWinchRelease(): void {
+    const w = this.winch!;
+    const agl = Math.max(0, this.sim.pos.y - w.y);
+    this.hud.flash(`${t(w.reason === 'pilot' ? 'released' : 'cableOff')} · ${this.settings.units === 'metric' ? `${Math.round(agl)} m` : `${Math.round(agl / 0.3048)} ft`} AGL`, 3);
+    this.audio.impact(0.25, true);
+    this.touch.showHook(false);
+    if (agl > 300) this.achieve('winch');
+  }
+
+  private updateCable(): void {
+    const w = this.winch;
+    if (!w) return;
+    if (!this.cable) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+      this.cable = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0x222222 }));
+      this.cable.frustumCulled = false;
+      const m = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.6, 5.5), new THREE.MeshStandardMaterial({ color: 0x8a6d1f, roughness: 0.8 }));
+      m.position.set(w.x, w.y + 0.3, w.z);
+      m.rotation.y = Math.atan2(w.x - this.sim.pos.x, w.z - this.sim.pos.z);
+      m.castShadow = true;
+      this.winchMesh = m;
+      this.worldRoot.add(this.cable, m);
+    }
+    this.cable.visible = w.attached;
+    if (!w.attached) return;
+    const hk = _cab.copy(w.hook).applyQuaternion(this.curQ).add(this.datumWorld);
+    const a = this.cable.geometry.getAttribute('position') as THREE.BufferAttribute;
+    a.setXYZ(0, hk.x, hk.y, hk.z); a.setXYZ(1, w.x, w.y + 1.2, w.z);
+    a.needsUpdate = true;
+  }
+
   rewind(seconds: number): void {
     const target = this.sim.t - seconds;
     let i = this.history.length - 1;
@@ -939,6 +1024,7 @@ export class FlightSession {
     this.history.length = i + 1;
     this.prevPos.copy(this.sim.pos); this.prevQ.copy(this.sim.q);
     this.crash.reset(h.t);
+    if (this.winch) { winchRewind(this.sim, this.winch); this.touch.showHook(this.winch.attached); }
     this.ap.disengage();
     this.hooked = false; this.hookDist = 0;
     this.touch.setThrottle(this.sim.controls.throttle);
@@ -976,6 +1062,7 @@ export class FlightSession {
     this.sim.restore(this.initial);
     this.history = [];
     this.crash.reset(null);
+    if (this.winch) { winchRewind(this.sim, this.winch); this.winch.t0 = this.sim.t + 3; this.winch.topAlt = this.sim.pos.y; this.touch.showHook(true); }
     this.ap.disengage();
     this.prevPos.copy(this.sim.pos); this.prevQ.copy(this.sim.q);
     this.touch.setThrottle(this.sim.controls.throttle);
@@ -1043,6 +1130,7 @@ export class FlightSession {
         const apThr = this.ap.on && (this.ap.spdOn || this.ap.vert === 'FLARE' || this.ap.lat === 'ROLL');
         if (!apThr) sim.controls.throttle = pi.throttle;
         this.ap.apply(sim, DT, this.nav.update(sim.pos.x, sim.pos.y, sim.pos.z));
+        if (this.winch && winchStep(sim, this.winch, DT)) this.onWinchRelease();
         sim.step(DT);
         if (sim.controls.tailhook) this.arrestor(DT);
         this.crash.afterStep(DT);
@@ -1129,8 +1217,14 @@ export class FlightSession {
     this.audio.update(sim, inside, _v, closing, { rain: w.p.rain, paused: this.paused || !this.ready, slowmo: this.slowmo });
 
     // traffic, mission markers, radio ticker
-    this.traffic.update(this.sim.t + (this.ready ? 0 : 0), cw, night);
+    this.traffic.update(this.sim.t, cw, night);
+    if (this.ready && !this.paused && !this.crash.replay && this.traffic.enabled && !this.crash.dm.collision) {
+      const sim = this.sim;
+      const hit = this.traffic.collide(sim.pos.x, sim.pos.y, sim.pos.z, sim.vel.x, sim.vel.y, sim.vel.z, this.span * 0.45, Math.min(0.1, dtReal * this.slowmo));
+      if (hit) this.midAir(hit);
+    }
     this.missionView.update(this.time);
+    this.updateCable();
     if (this.mission && Math.floor(this.time * 5) !== Math.floor((this.time - dtReal) * 5)) this.renderMissionPanel();
     this.fireFx(dtReal);
     if (this.radioTimer > 0) { this.radioTimer -= dtReal; if (this.radioTimer <= 0) this.radioEl.classList.remove('on'); }
@@ -1198,7 +1292,9 @@ export class FlightSession {
   private computeWarnings(dt: number): Warning[] {
     const sim = this.sim, tel = sim.tel, c = sim.controls, def = this.def;
     const out: Warning[] = [];
-    if (tel.onGround && tel.gs < 1) return c.parkingBrake ? [] : out;
+    const wn = this.winch;
+    if (wn?.attached) out.push({ key: 'winch', text: sim.t < wn.t0 ? `${t('winchWait')} ${Math.ceil(wn.t0 - sim.t)}` : `${t('winchT')} ${Math.round((wn.tension / (sim.mass * 9.81)) * 100)}% · ${t('releaseHint')}`, level: 'caution' });
+    if (tel.onGround && tel.gs < 1) return c.parkingBrake && !wn?.attached ? [] : out;
     const air = !tel.onGround && tel.agl > 3;
     if (air && (tel.stall > 0.05 || tel.ias < def.speeds.vs0 * KT * 0.92)) out.push({ key: 'stall', text: t('stall'), level: 'warning' });
     if (tel.overspeed) out.push({ key: 'overspeed', text: t('overspeed'), level: 'warning' });
@@ -1259,6 +1355,8 @@ export class FlightSession {
     this.crash.dispose();
     this.traffic.dispose();
     this.missionView.dispose();
+    if (this.cable) { this.cable.geometry.dispose(); (this.cable.material as THREE.Material).dispose(); }
+    if (this.winchMesh) { this.winchMesh.geometry.dispose(); (this.winchMesh.material as THREE.Material).dispose(); }
     if (typeof speechSynthesis !== 'undefined') try { speechSynthesis.cancel(); } catch { /* ignore */ }
     this.terrain.dispose_all();
     this.airports.dispose();

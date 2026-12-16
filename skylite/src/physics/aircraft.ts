@@ -310,6 +310,8 @@ export class AircraftSim {
   onContact: ((e: ContactEvent) => void) | null = null;
   onGearLoad: ((g: GearState, load: number, sinkRate: number) => void) | null = null;
   structuralLoads = new Map<string, number>(); // part id → utilisation of joint strength (aero bending)
+  /** optional external load (winch or tow cable): world force applied at a body point (datum coords), plus a body moment */
+  ext: { on: boolean; force: Vector3; point: Vector3; moment: Vector3 } = { on: false, force: new Vector3(), point: new Vector3(), moment: new Vector3() };
   waterContact = 0;
   readonly emptyMass: number;
   private vAir = new Vector3();
@@ -401,7 +403,12 @@ export class AircraftSim {
     const gs = this.def.gear;
     const bottom = (g: GearDef) => new Vector3(g.attach[0], g.attach[1] - g.length + g.travel * 0.35 - g.radius, g.attach[2]);
     let pitch = 0;
-    const mains = gs.filter((g) => g.side !== 0), others = gs.filter((g) => g.side === 0);
+    // wingtip skids/outriggers are not mains; a monowheel (glider) rests on its main wheel and tail wheel
+    let mains = gs.filter((g) => g.side !== 0 && Math.abs(g.attach[0]) < 4), others = gs.filter((g) => g.side === 0);
+    if (!mains.length && others.length >= 2) {
+      others = [...others].sort((p, q) => Math.abs(p.attach[2] - this.cg.z) - Math.abs(q.attach[2] - this.cg.z));
+      mains = [others[0]]; others = others.slice(1);
+    }
     if (mains.length && others.length) {
       const bm = bottom(mains[0]), bo = bottom(others[0]);
       pitch = clamp(Math.atan((bm.y - bo.y) / (bm.z - bo.z)), -0.3, 0.3);
@@ -667,6 +674,12 @@ export class AircraftSim {
     this.contactForces(dt, groundF, groundM);
     Fw.add(groundF);
     M.add(groundM);
+    if (this.ext.on) {
+      Fw.add(this.ext.force);
+      _r.copy(this.ext.point).sub(this.cg);
+      _t2.copy(this.ext.force).applyQuaternion(qInv);
+      M.add(_t3.crossVectors(_r, _t2)).add(this.ext.moment);
+    }
 
     this.netForce.copy(Fw);
     this.netMoment.copy(M);

@@ -21,7 +21,13 @@ interface Track {
   airport?: string; ground?: boolean;
   model: AircraftModel | null;
   c: Contact;
+  /** after a mid-air collision: a tumbling wreck falling from (x,y,z) with velocity v at time t0 */
+  wreck?: { t0: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; spin: number; last: number };
 }
+
+/** collision radius (≈ half span) per type */
+const RADIUS: Record<string, number> = { airliner: 17, twin: 8, trainer: 5.5, bush: 6.5 };
+const K_DRAG = 0.25, G = 9.81;
 
 const _p = new THREE.Vector3(), _t = new THREE.Vector3(), _t2 = new THREE.Vector3(), _e = new THREE.Euler(0, 0, 0, 'YXZ');
 
@@ -60,6 +66,8 @@ export class TrafficSystem {
   maxModels = 8;
   /** stop showing traffic (missions that need an empty sky) */
   enabled = true;
+  /** a wreck hit the ground (world position) */
+  onWreckImpact: ((x: number, y: number, z: number) => void) | null = null;
 
   constructor(seed = 1) {
     let n = 0;
@@ -99,6 +107,18 @@ export class TrafficSystem {
     if (!this.enabled) { for (const tr of this.active) this.release(tr); this.active.clear(); return; }
     const want: { tr: Track; d: number }[] = [];
     for (const tr of this.tracks) {
+      if (tr.wreck) {
+        const w = tr.wreck;
+        if (time < w.t0) { tr.wreck = undefined; } // rewound to before the collision
+        else {
+          const down = this.wreckPos(w, time, _p);
+          // the impact fires once each time the timeline passes it (again after a rewind)
+          if (down && w.last < time && !this.wreckPos(w, w.last, _t)) this.onWreckImpact?.(_p.x, _p.y, _p.z);
+          w.last = time;
+          if (!down && Math.hypot(_p.x - cam.x, _p.y - cam.y, _p.z - cam.z) < 9000) want.push({ tr, d: -1 }); // always shown while falling
+          continue;
+        }
+      }
       // circuit traffic only exists near the player (it is "local" traffic)
       if (tr.airport) {
         if (Math.hypot(tr.apX! - cam.x, tr.apZ! - cam.z) > 30000) { if (tr.model) { this.release(tr); this.active.delete(tr); } continue; }
@@ -122,8 +142,54 @@ export class TrafficSystem {
     for (const tr of [...this.active]) if (!keep.has(tr)) { this.release(tr); this.active.delete(tr); }
     for (const tr of keep) {
       if (!tr.model) { tr.model = this.acquire(tr.type); this.active.add(tr); }
-      this.pose(tr, time, night);
+      if (tr.wreck) this.poseWreck(tr, time); else this.pose(tr, time, night);
     }
+  }
+
+  /** ballistic tumbling fall with drag (closed form, so rewind and replay are exact) */
+  /** wreck position at `time` into out; true once it is on the ground (out is then the impact point) */
+  private wreckPos(w: NonNullable<Track['wreck']>, time: number, out: THREE.Vector3): boolean {
+    const tau = Math.max(0, time - w.t0), e = Math.exp(-K_DRAG * tau), f = (1 - e) / K_DRAG, vt = -G / K_DRAG;
+    out.set(w.x + w.vx * f, w.y + vt * tau + (w.vy - vt) * f, w.z + w.vz * f);
+    const gh = Math.max(terrainHeight(out.x, out.z), 0);
+    if (out.y <= gh + 1) { out.y = gh + 1; return true; }
+    return false;
+  }
+
+  private poseWreck(tr: Track, time: number): void {
+    const w = tr.wreck!, m = tr.model!;
+    const tau = time - w.t0;
+    if (this.wreckPos(w, time, _p)) { m.root.visible = false; return; }
+    m.root.position.copy(_p);
+    _e.set(-0.4 - tau * 0.6 * w.spin, Math.atan2(-w.vx, w.vz) + tau * 0.3, tau * 2.2 * w.spin);
+    m.root.quaternion.setFromEuler(_e);
+    m.root.visible = true;
+    for (const l of m.navLights) l.mesh.visible = false;
+  }
+
+  /** Swept test of the player (sphere of radius r, flattened vertically) against every contact over the last dt.
+   *  Returns the contact hit, or null. */
+  collide(px: number, py: number, pz: number, vx: number, vy: number, vz: number, r: number, dt: number): Contact | null {
+    for (const c of this.contacts) {
+      const R = r + (RADIUS[c.type] ?? 6);
+      const dx = c.x - px, dy = (c.y - py) * 4, dz = c.z - pz;
+      if (dx * dx + dz * dz > (R + 400) * (R + 400)) continue;
+      // relative motion over the last frame: positions at −dt .. 0
+      const rvx = c.vx - vx, rvy = (c.vy - vy) * 4, rvz = c.vz - vz;
+      const rv2 = rvx * rvx + rvy * rvy + rvz * rvz;
+      const tc = rv2 > 1e-6 ? Math.max(-dt, Math.min(0, -(dx * rvx + dy * rvy + dz * rvz) / rv2)) : 0;
+      const mx = dx + rvx * tc, my = dy + rvy * tc, mz = dz + rvz * tc;
+      if (mx * mx + my * my + mz * mz < R * R) return c;
+    }
+    return null;
+  }
+
+  /** turn a contact into a falling wreck */
+  wreck(id: string, time: number, vx: number, vy: number, vz: number): void {
+    const tr = this.tracks.find((x) => x.id === id);
+    if (!tr || tr.wreck) return;
+    const c = tr.c;
+    tr.wreck = { t0: time, x: c.x, y: c.y, z: c.z, vx, vy, vz, spin: c.x % 2 > 1 ? 1 : -1, last: time };
   }
 
   private pose(tr: Track, time: number, night: number): void {

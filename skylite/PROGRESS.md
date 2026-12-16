@@ -102,12 +102,19 @@ Frames: world +X east, +Y up, +Z south. Body +X right, +Y up, +Z aft. SI units e
 
 Memory test result (30 min, 89 samples, headless Chromium with SwiftShader): **passed**. JS heap at each new flight start: 31.5 / 31.4 / 32.2 / 31.3 / 31.4 MB, and 32.5 MB at the end (+0.9 MB over 30 minutes). Peak heap during flight: 99.6 MB. Textures: 7 at the start and 7 at the end. Geometries go up and down with terrain and town streaming (peak about 1100 in flight, 134 at the end). No crash and no console errors. On the iPad, Safari's real memory use also includes GPU buffers and the WASM heap; Chromium's counters don't show those, so check it there (checklist).
 
+## After phase 7 — known limitations reduced
+- Glider winch launch (`src/game/winch.ts`): a glider started on the runway (or apron) now stands at the threshold on its main wheel, and a winch 800–1200 m ahead (depending on the runway) pulls it up. The winch driver sets the cable tension from the airspeed (up to 1.3 × weight) and eases off near the top. A wing runner keeps the wings level for the first metres. The cable releases itself when the glider is nearly overhead (66° below the horizon, or pitching down above 45°), or when it pulls from behind; the pilot can release at any time (J, or the Release button). Typical launch: about 400 m from a 1100 m cable. The cable and the winch are drawn in the world; the HUD shows the tension; rewind and restart hook the cable on again. New achievement "On the wire" (winch launch above 300 m).
+- Fixed: `placeOnGround` treated a glider's wingtip skids as main gear and dropped it from about 2 m (it broke the main wheel). Monowheel aircraft now rest on the main wheel and the tail wheel.
+- Mid-air collisions with AI traffic: a swept test every frame (half span, flattened vertically, so a low approach 14 m above you is no hit). A hit sets the crash cause "Mid-air collision with <callsign>", breaks off the parts nearest to the impact (two above 60 m/s closing speed), exchanges momentum by the other aircraft's mass, and starts a fireball. The other aircraft becomes a tumbling wreck on a closed-form ballistic path that explodes on the ground. Rewinding to before the collision brings it back.
+- External loads on the sim (`sim.ext`: world force at a body point plus a body moment), used by the winch.
+- Tests: 5 new unit tests (winch launch height and auto-release, shorter cable, tension range and rewind, swept collision and wreck, collision cause). 65/65 pass. The e2e run adds the winch launch and the release button, a forced head-on collision with an airliner and rewinding it: 48/48.
+
 ## Known limitations
 - Not yet tested on a real iPad (see `IPAD_CHECKLIST.md`). Frame rates, memory on iPadOS Safari, touch feel, audio and speech, Add to Home Screen, storage persistence and context loss on the device are therefore unverified. All browser tests ran in headless Chromium with SwiftShader (software WebGL) at 1180×820.
-- Gliders start in the air (no winch or aerotow yet).
+- Gliders launch by winch or start in the air; there is no aerotow.
 - The autopilot's ILS approach was tested on flat ground in the unit tests; in the world the terrain under some approaches is uneven, and the radar altitude used for the flare follows it.
 - The calibration trimmer converges slowly for heavy jets: an "in the air" spawn can start a few knots off the target speed.
 - Registration letters are a decal on the rear fuselage only (not on the wings).
-- AI traffic is kinematic: it does not react to you, and you cannot collide with it (the advisory warns, but there is no mid-air collision).
+- AI traffic is kinematic: it does not react to you or avoid you (the advisory warns; a collision is possible).
 - ATC is text (with optional device speech) and does not enforce clearances; it only comments.
 - Missions are not resumable after the app is closed (free flights are).

@@ -9,7 +9,7 @@
 import { Vector3 } from 'three';
 import type { AircraftSim, ContactEvent, GearState, PartState } from './aircraft';
 
-export type BreakCause = 'impact' | 'overload' | 'flutter' | 'gear' | 'fire' | 'overspeed';
+export type BreakCause = 'impact' | 'overload' | 'flutter' | 'gear' | 'fire' | 'overspeed' | 'collision';
 
 export interface BreakEvent {
   part: string; name: string; cause: BreakCause; t: number;
@@ -65,7 +65,11 @@ export class DamageModel {
     this.gearWasLoaded = sim.gear.map(() => true);
   }
 
+  /** callsign of the aircraft hit in a mid-air collision */
+  collision: string | null = null;
+
   reset(): void {
+    this.collision = null;
     this.breaks = []; this.fireParts.clear(); this.exploded = false; this.peakG = 0; this.firstImpact = null;
     this.stepLoads.clear(); this.flutterTime.clear(); this.gSamples = [];
     this.gearWasLoaded = this.sim.gear.map((g) => g.onGround);
@@ -264,7 +268,7 @@ export class DamageModel {
 
   /** Is the aircraft crashed (airframe hit hard or lost a primary part)? */
   get crashed(): boolean {
-    return this.breaks.some((b) => b.cause !== 'gear' || this.sim.parts.some((p) => !p.attached && p.def.kind !== 'gear')) ||
+    return this.collision !== null || this.breaks.some((b) => b.cause !== 'gear' || this.sim.parts.some((p) => !p.attached && p.def.kind !== 'gear')) ||
       (this.firstImpact !== null && (this.firstImpact.vs > 4 || this.peakG > 8));
   }
 
@@ -280,7 +284,8 @@ export class DamageModel {
     let cause = 'Hard landing';
     const flutter = this.breaks.find((b) => b.cause === 'flutter');
     const overload = this.breaks.find((b) => b.cause === 'overload');
-    if (flutter) cause = `In-flight breakup: ${flutter.name} flutter above the design dive speed`;
+    if (this.collision) cause = `Mid-air collision with ${this.collision}`;
+    else if (flutter) cause = `In-flight breakup: ${flutter.name} flutter above the design dive speed`;
     else if (overload) cause = `In-flight breakup: ${overload.name} overloaded (excessive G / speed)`;
     else if (fi) {
       const gearUp = s.def.gear.some((g) => g.retract) && s.gearPos < 0.5;
