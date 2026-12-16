@@ -6,7 +6,7 @@ Skylite is a flight simulator that runs in the browser and is built for an iPad 
 - World: 200 × 200 km, generated from a fixed seed and streamed in Web Workers. It has 7 regions and 17 fictional airfields.
 - Aircraft: 10 (trainer, glider with winch launch, aerobatic, bush plane on wheels/floats/skis, piston twin, amphibian water bomber, airliner with autoland, afterburning jet), hangar and paint shop.
 - Navigation: VOR/DME and ILS at the airfields, GPS direct-to, moving map; autopilot with HDG/NAV/APP/ALT/VS/A-THR and autoland; failures menu.
-- Flight school (12 lessons), 8 challenges, a daily challenge, career with charter jobs, AI traffic, ATC radio, logbook with 27 achievements, photo mode.
+- Flight school (12 lessons), 8 challenges, a daily challenge, career with charter jobs, AI traffic (with mid-air collisions), ATC radio, logbook with 28 achievements, photo mode.
 - Crashes: airframe built as a graph of parts with joint strengths; parts break off as Rapier rigid bodies; smoke, fire, dust, sparks, splashes, ground marks; accident report; slow-motion replay; rewind; Crash Lab.
 - Stack: TypeScript, Vite, Three.js (WebGL2), Rapier (WASM) for debris.
 
