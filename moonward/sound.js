@@ -36,11 +36,13 @@ const Sound = (() => {
     sleep() { ac?.suspend?.().catch(() => {}); },
     toggle(v) { on = v; },
     set height(v) { height = v; },
-    tap(power) {
+    tap(power, mass = 8) {
       const now = performance.now(); if (now - lastTap < 45) return; lastTap = now;
-      note(190 + Math.random() * 120, .13, Math.min(.16, .03 + power * .012), 'triangle', 0, 90);
+      const f = Math.max(70, 260 - mass * 6) + Math.random() * 40; // heavier things thud lower
+      note(f, .18, Math.min(.26, .05 + power * .014 + mass * .002), 'triangle', 0, f * .45);
     },
     pearl(n) { note(hz(24 + scale[n % 5] + 12 * (n / 5 | 0)), .5, .1); },
+    hold() { note(hz(12), .35, .12, 'triangle'); note(hz(19), .5, .09, 'sine', .07); },
     pulse() { note(90, .9, .3, 'sine', 0, 420); note(hz(31), 1.2, .08, 'triangle', .08); },
     zone() { [12, 19, 24].forEach((n, i) => note(hz(n), .9, .08, 'sine', i * .11)); },
     lose() { note(330, 1.1, .2, 'triangle', 0, 55); },

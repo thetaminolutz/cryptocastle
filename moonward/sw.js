@@ -1,6 +1,6 @@
 // Offline cache for Moonward. Raise VERSION whenever any file below changes.
-const VERSION = 'moonward-v1';
-const FILES = ['./', 'index.html', 'matter.min.js', 'zones.js', 'art.js', 'sound.js', 'game.js',
+const VERSION = 'moonward-v2';
+const FILES = ['./', 'index.html', 'matter.min.js', 'zones.js', 'lights.js', 'art.js', 'sound.js', 'game.js',
   'manifest.webmanifest', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(
   caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));

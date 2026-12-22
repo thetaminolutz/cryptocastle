@@ -69,6 +69,18 @@ const Art = (() => {
     c.fillStyle = '#ff9cc4'; for (const s of [-1, 1]) { disc(c, s * 20, 3, 3.5); c.fill(); }
     c.restore();
   }
+  // The steerable lights. Shapes follow the collision parts in lights.js.
+  function light(c, id, x, y, a, t) {
+    c.save(); c.translate(x, y); if (id !== 'pearl') glow(c, 0, 0, 105, '#fff0b8', .42); c.rotate(a); c.lineJoin = c.lineCap = 'round';
+    if (id === 'pearl') guard(c, 0, 0, 36, t);
+    if (id === 'oar') { rr(c, -75, -12, 150, 24, 12); two(c, '#e9b46f', '#8a4d35'); for (const s of [-1, 1]) { disc(c, s * 66, 0, 20); two(c, '#ffd98a', '#8a4d35'); disc(c, s * 66, 0, 8); c.fillStyle = '#fffaf0'; c.fill(); } }
+    if (id === 'glass') { c.beginPath(); for (let i = 0; i < 6; i++) { const q = i / 6 * TAU + .3; c.lineTo(Math.cos(q) * 27, Math.sin(q) * 27); } c.closePath(); two(c, '#a8f0dc', '#e8fff6', 5); c.fillStyle = '#e8fff6aa'; c.beginPath(); c.moveTo(-14, -12); c.lineTo(4, -17); c.lineTo(-8, 6); c.fill(); }
+    if (id === 'bell') { disc(c, 0, 0, 45); two(c, '#d99a4e', '#7d4630', 5); disc(c, 0, 0, 31); c.stroke(); c.fillStyle = '#ffe2a3'; disc(c, 0, 0, 14); c.fill(); c.stroke(); c.strokeStyle = '#ffe2a3'; c.beginPath(); c.arc(0, 0, 38, 3.5, 4.5); c.stroke(); }
+    if (id === 'crescent') { for (const [s, l] of [['#c98f5a', 28], ['#fff0b8', 19]]) { c.strokeStyle = s; c.lineWidth = l; c.beginPath(); c.moveTo(-60, -20); c.quadraticCurveTo(-44, 20, 0, 20); c.quadraticCurveTo(44, 20, 60, -20); c.stroke(); } }
+    if (id === 'twins') { c.strokeStyle = '#ffd98a88'; c.lineWidth = 5; c.beginPath(); c.moveTo(-20, 0); c.lineTo(20, 0); c.stroke(); for (const s of [-1, 1]) { disc(c, s * 39, 0, 25); two(c, s < 0 ? '#ffb7a0' : '#ffe08a', '#fffaf0'); disc(c, s * 39, 0, 9); c.fillStyle = '#fffaf0'; c.fill(); } }
+    if (id === 'moon') { disc(c, 0, 0, 39); two(c, '#fff6d8', '#d9c0e8'); c.fillStyle = '#ecd9ba'; for (const [p, q, r] of [[-14, -10, 8], [12, 8, 11], [-6, 20, 5]]) { disc(c, p, q, r); c.fill(); } }
+    c.restore();
+  }
   function guard(c, x, y, r, t) {
     glow(c, x, y, r * 2.6, '#fff0b8', .5);
     disc(c, x, y, r); const g = c.createRadialGradient(x - r * .35, y - r * .4, 2, x, y, r); g.addColorStop(0, '#ffffff'); g.addColorStop(.55, '#ffeec2'); g.addColorStop(1, '#e9b7c8'); c.fillStyle = g; c.fill();
@@ -82,5 +94,5 @@ const Art = (() => {
     (c, n) => { c.lineCap = 'round'; const br = (x, y, a, l, w) => { if (l < 24) return; const X = x + Math.cos(a) * l, Y = y + Math.sin(a) * l; c.lineWidth = w; c.beginPath(); c.moveTo(x, y); c.lineTo(X, Y); c.stroke(); br(X, Y, a - .5, l * .72, w * .75); br(X, Y, a + .45, l * .7, w * .75); }; br(-40, 120, -.7 + n % 3 * .12, 110, 34); },
     (c, n) => { c.beginPath(); c.ellipse(60, 0, 150, 34, 0, 0, TAU); c.ellipse(20, -30, 90, 30, 0, 0, TAU); c.fill(); c.fillRect(30 + n % 2 * 40, 0, 16, 420); }
   ];
-  return { sprite, glow, nilo, guard, scenery };
+  return { sprite, glow, nilo, light, scenery };
 })();
