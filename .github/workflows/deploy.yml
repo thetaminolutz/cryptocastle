@@ -1,4 +1,4 @@
-# Builds Duskmere (site root) and Skylite (/skylite/) and publishes both to GitHub Pages
+# Builds Duskmere (site root) and Skylite (/skylite/), adds Moonward (/moonward/) and publishes all to GitHub Pages
 # on every push to main.
 # One-time setup: repo Settings → Pages → Source: "GitHub Actions".
 name: Deploy to GitHub Pages
@@ -36,6 +36,8 @@ jobs:
       - run: npm run build
         working-directory: skylite
       - run: cp -r skylite/dist dist/skylite
+      # Moonward (static, no build; served from /moonward/)
+      - run: cp -r moonward dist/moonward
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
